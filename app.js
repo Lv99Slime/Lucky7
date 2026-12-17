@@ -41,6 +41,7 @@
       render();
     }, delay);
   }
+  const motion = window.Lucky7Motion;
   const audio = window.Lucky7Audio;
   audio.configure(prefs.sound, prefs.volume);
   document.addEventListener("click", audio.unlock, true);
@@ -60,19 +61,56 @@
     }
   }
 
-  // Compare transitions, not log strings. Repainting or resuming a game is silent.
+  // Cards are immutable. Capture the hand before resolution so the animation never
+  // depends on the current deck, on log wording, or on an Undo snapshot.
+  function motionEvents(old) {
+    const reveal = state.pendingReveal;
+    const fresh = reveal && old.reveal !== reveal;
+    const events = [];
+    state.players.forEach((player, i) => {
+      const before = old.hands[i];
+      const drew = fresh && player.id === reveal.playerId;
+      const bust = player.status === Core.PLAYER_STATUS.BUSTED && old.statuses[i] !== player.status;
+      const lucky = player.flip7 && !before.lucky;
+      if (!drew && !bust && !lucky) return;
+      // Swap and Steal can settle a hand without passing through a reveal.
+      const card = drew ? reveal.card : player.numberCards.find(c =>
+        !before.cards.some(prior => prior.id === c.id));
+      if (card) events.push({ player, card, before, kind: lucky ? "lucky" : bust ? "bust" : "draw" });
+    });
+    return events;
+  }
+
+  function presentEvents(events) {
+    const ui = { chinese: prefs.chinese, quick: prefs.quick, face: renderDrawnCard, avatar: playerAvatar, audio };
+    let index = 0;
+    function next() {
+      if (index < events.length && motion.play(events[index++], ui, next)) return;
+      if (state.phase === "gameOver") audio.play("win");
+      resumePlay();
+    }
+    return motion.play(events[index++], ui, next);
+  }
+
+  // Repainting or restoring the same game is silent.
   let previousFrame;
   function playTransition() {
     const old = previousFrame;
     if (!state) { previousFrame = null; return; }
     previousFrame = {
       game: state,
+      round: state.round,
       phase: state.phase,
       reveal: state.pendingReveal,
       statuses: state.players.map(p => p.status),
+      hands: state.players.map(p => ({ cards: p.numberCards.slice(), score: p.roundScore, lucky: p.flip7 })),
       lucky: state.players.some(p => p.flip7),
     };
     if (old?.game !== state) return;
+    if (old.round === state.round && !motion.reduced()) {
+      const events = motionEvents(old);
+      if (events.length && presentEvents(events)) return;
+    }
     const changedTo = status => state.players.some((p,i) => p.status === status && old.statuses[i] !== status);
     if (old.phase !== "gameOver" && state.phase === "gameOver") audio.play("win");
     else if (previousFrame.lucky && !old.lucky) audio.play("lucky");
@@ -127,13 +165,32 @@
     tick();
   }
 
+  let pulse;
+  function stopPulse() {
+    clearInterval(pulse);
+    pulse = null;
+  }
+
+  function syncPulse() {
+    stopPulse();
+    if (!prefs.sound || motion.reduced() || state?.phase !== "turn" ||
+        Core.uniqueNumberCount(currentPlayer()) !== 6 || document.hidden ||
+        app.querySelector("dialog[open]") || motion.busy()) return;
+    audio.play("pulse");
+    pulse = setInterval(() => audio.play("pulse"), 1450);
+  }
+
   function suspendPlay() {
+    motion.stop();
+    stopPulse();
     pauseClock();
     clearTimeout(revealTimer);
     if (state?.phase === "turn" && state.turnSeconds) saveState(true);
   }
 
   function resumePlay() {
+    if (motion.busy() || document.hidden) return;
+    syncPulse();
     scheduleReveal();
     startClock();
   }
@@ -213,6 +270,7 @@
   function bindPreferences() {
     app.querySelector("[data-sound]").onclick = () => {
       updateSound(!prefs.sound, prefs.volume);
+      syncPulse();
       audio.play("stay");
     };
     const slider = app.querySelector("[data-volume]");
@@ -320,6 +378,8 @@
   }
 
   function render() {
+    motion.stop();
+    stopPulse();
     pauseClock();
     clearTimeout(revealTimer);
     document.documentElement.lang = prefs.chinese ? "zh-HK" : "en";
@@ -335,8 +395,6 @@
     app.innerHTML = renderPreferences() + (storageNotice ? `<p class="storage-notice" role="alert">${escapeText(t(storageNotice))}</p>` : "") + content;
     bindEvents();
     bindPreferences();
-    playTransition();
-    resumePlay();
     const screen = state ? [view, state.round, actorId(), state.pendingReveal?.card?.id,
       state.pendingTarget?.card?.id, state.pendingCardPick?.card?.id].join("/") : view;
     if (screen !== lastScreen) {
@@ -346,6 +404,8 @@
       heading?.setAttribute("tabindex", "-1");
       heading?.focus({ preventScroll: true });
     }
+    playTransition();
+    resumePlay();
   }
 
   function renderSetupView() {
@@ -616,7 +676,7 @@
     const count = Core.uniqueNumberCount(player);
     const cards = [...player.numberCards, ...player.modifierCards];
     return html`
-      <section class="player-stage">
+      <section class="player-stage" data-run="${count}">
         ${renderClock()}
         <div class="turn-score">
           <span>${t("Round")} <strong>${player.roundScore}</strong></span>
@@ -627,7 +687,7 @@
         <div class="progress-row">
           <div class="progress-track" aria-hidden="true">${Array.from({length: 7}, (_, i) =>
             `<i class="${i < count ? "filled" : ""}"></i>`).join("")}</div>
-          <span>${count}/7 ${prefs.chinese ? "不同數字" : "unique"}</span>
+          <span>${count}/7 ${count === 6 ? (prefs.chinese ? "只差一張！" : "One away!") : (prefs.chinese ? "不同數字" : "unique")}</span>
         </div>
         ${!Core.canStay(state, player) ? `<p class="must-hit">${t("The Zero · You must hit until you lose it or reach Lucky 7.")}</p>` : ""}
       </section>
@@ -1082,6 +1142,7 @@
   }
 
   function showModal(title, body) {
+    stopPulse();
     const dialog = document.createElement("dialog");
     dialog.className = "modal";
     dialog.setAttribute("aria-labelledby", "modal-title");

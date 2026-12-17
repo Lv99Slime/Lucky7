@@ -7,6 +7,8 @@
   let volume = 40;
   const cues = {
     draw: [430, 680],
+    pulse: [92, 73],
+    land: [350, 523],
     stay: [784, 1047],
     bust: [294, 220, 147, 98],
     freeze: [1319, 1760, 1568, 2093],
@@ -44,9 +46,23 @@
     if (!enabled || !context || !master || document.hidden || !cues[name])
       return;
     const step =
-      { draw: 0.034, win: 0.135, freeze: 0.065, lucky: 0.085 }[name] || 0.105;
+      {
+        pulse: 0.19,
+        land: 0.04,
+        draw: 0.034,
+        win: 0.135,
+        freeze: 0.065,
+        lucky: 0.085,
+      }[name] || 0.105;
     const length =
-      { draw: 0.055, tick: 0.045, win: 0.31, freeze: 0.22 }[name] || 0.16;
+      {
+        pulse: 0.17,
+        land: 0.09,
+        draw: 0.055,
+        tick: 0.045,
+        win: 0.31,
+        freeze: 0.22,
+      }[name] || 0.16;
     const now = context.currentTime;
     cues[name].forEach((frequency, index) => {
       const start = now + index * step;
@@ -56,7 +72,7 @@
       osc.frequency.value = frequency;
       gain.gain.setValueAtTime(0, start);
       gain.gain.linearRampToValueAtTime(
-        name === "tick" ? 0.09 : 0.22,
+        name === "tick" || name === "pulse" ? 0.09 : 0.22,
         start + 0.006,
       );
       gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
