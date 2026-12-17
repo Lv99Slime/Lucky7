@@ -1,5 +1,11 @@
 {
   "scripts": {
-    "test": "node tests/game-core.test.js"
+    "test": "node tests/game-core.test.js && node --test tests/regression.test.js",
+    "test:ui": "node --test tests/ui.test.js"
+  },
+  "name": "lucky7-classroom",
+  "version": "1.5.0",
+  "devDependencies": {
+    "playwright": "1.62.1"
   }
 }

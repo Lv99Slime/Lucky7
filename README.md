@@ -47,3 +47,34 @@ npm.cmd test
 ```
 
 If PowerShell blocks `npm`, run the test file directly with Node.
+
+## v1.1 and v1.2
+
+- Card transfers settle both hands before scoring. Deferred cards return to the deck through the discard pile, and chained Just One More effects preserve every forced stay.
+- Custom targets accept whole numbers from 30 to 999. If browser storage is unavailable, keep the tab open to continue playing. The game warns when progress cannot be saved.
+- Tap an avatar in setup to change it. On your turn, see your cards and unique-number progress above Hit and Stay. Tap a displayed card to enlarge it. During an action, the header identifies the player making the choice or revealing a card.
+- Open Teacher controls during a turn to edit totals together or confirm ending a round. Undo reverses a batch of score changes in one step.
+
+### Development checks
+
+The browser game still runs directly from the static files. For tests use Node.js 22+.
+
+- Run `npm test` for the core rules and regressions.
+- For the browser tests run `npm ci`, `npx playwright install chromium`, then `npm run test:ui`. To use a local Chromium executable instead, set `CHROMIUM_PATH` to its path. The tests load the project files locally and block third-party requests.
+
+## v1.3 classroom options
+
+The top bar works both during setup and mid-game. The browser remembers the three settings separately from the game, so Undo never changes them. Defaults are English, standard layout and manual play.
+
+- **繁體中文 / English** changes the interface, card captions, help, summaries and game log without changing player names. The English strings in existing saves remain readable in either language.
+- **Projector / 投影** highlights the acting player and lists every player's public cards, round score and total in seat order. On screens at least 900 CSS pixels wide, controls and the table sit side by side. A star marks a special number. Use the fullscreen button when supported, or mirror the browser window to the classroom display.
+- **Quick / 快速** skips Ready and automatically advances reveals after 1.8 seconds for ordinary draws or 2.8 seconds for busts and other transitions. Use Continue now to advance sooner. Opening a dialog or hiding the tab pauses automatic reveals. The timer restarts on return. Choosing a target, picking a card, hitting, staying and starting another round still require a person.
+
+To use the downloaded build, extract the ZIP and open `index.html` beside `app.js`, `game-core.js`, `i18n.js`, `styles.css` and the `assets` folder. Local-file storage support depends on the browser.
+
+## v1.4 and v1.5 classroom features
+
+- On the target score screen, set a decision timer of 5, 10, 15 or 30 seconds. The default is unlimited. With **Reminder only** the player keeps control after expiry. **Auto Stay** banks the hand on expiry, or draws once when The Zero prevents staying. Only Hit/Stay decisions are timed. Dialogs and hidden tabs pause the clock. Quick mode and the decision timer operate independently.
+- Sound starts off. Use the speaker button to toggle sound and the setup slider to set volume. The browser synthesizes short cues locally using Web Audio. Keep `audio.js` next to `app.js` when distributing the game.
+- After the game, open **Stats & awards** for totals, cards drawn, busts, Lucky 7 bonuses and best round. Card counts include forced draws but exclude opening cards. The voluntary Hit award excludes forced draws. Streaks count consecutive participating rounds with positive scores. Teacher edits change totals only.
+- Awards never affect scores. Tied players share an award, zero counts earn nothing, and the streak award requires at least two rounds. Undo restores counters, rematches start fresh and older saves flag partial statistics. No probability hints appear during play.
