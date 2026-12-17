@@ -91,11 +91,30 @@
     return shuffled;
   }
 
+  const TURN_SECONDS = [0, 5, 10, 15, 30];
+
+  function emptyStats() {
+    return { hits: 0, draws: 0, saves: 0, busts: 0, sevens: 0, best: 0, streak: 0, longest: 0 };
+  }
+
+  // Keep counters in the snapshot so Undo and resume work even after the log rolls over.
+  function gameAwards(state) {
+    const awards = [];
+    for (const key of ["sevens", "hits", "longest", "best", "saves", "busts"]) {
+      const value = Math.max(...state.players.map(p => p.stats[key]));
+      if (value < (key === "longest" ? 2 : 1)) continue;
+      const winners = state.players.filter(p => p.stats[key] === value);
+      awards.push({ key, value, winners });
+    }
+    return awards;
+  }
+
   function createPlayer(name, index) {
     return {
       id: `p${index + 1}`,
       name: name && name.trim() ? name.trim() : `Player ${index + 1}`,
       totalScore: 0,
+      stats: emptyStats(),
       roundScore: 0,
       lastRoundScore: 0,
       status: PLAYER_STATUS.OUT,
@@ -117,6 +136,9 @@
     const mode = normalizeMode(options && options.mode);
     const state = {
       version: 2,
+      turnSeconds: TURN_SECONDS.includes(options?.turnSeconds) ? options.turnSeconds : 0,
+      autoStay: Boolean(options?.autoStay),
+      remainingMs: 0,
       mode,
       phase: "home",
       players: safeNames.map(createPlayer),
@@ -205,6 +227,19 @@
             (next === "flipThreeContinue" && !saved.flipThree)) return null;
         break;
       default: return null;
+    }
+    if (!TURN_SECONDS.includes(saved.turnSeconds)) saved.turnSeconds = 0;
+    saved.autoStay = saved.autoStay === true;
+    const limit = saved.turnSeconds * 1000;
+    if (!Number.isFinite(saved.remainingMs) || saved.remainingMs < 0 || saved.remainingMs > limit) saved.remainingMs = limit;
+    for (const player of players) {
+      const stats = emptyStats();
+      for (const key of Object.keys(stats)) {
+        const value = player.stats?.[key];
+        if (Number.isSafeInteger(value) && value >= 0) stats[key] = value;
+        else saved.partialStats = true;
+      }
+      player.stats = stats;
     }
     if (saved.undoState) saved.undoState = restoreState(saved.undoState);
     return ensureStateShape(saved);
@@ -310,11 +345,12 @@
     ensureStateShape(state);
     if (state.phase !== "pass") return;
     state.phase = "turn";
+    state.remainingMs = state.turnSeconds * 1000;
     const player = getPlayer(state, state.currentPlayerId);
     if (player) addLog(state, `${player.name}'s turn.`);
   }
 
-  function hit(state) {
+  function hit(state, forced = false) {
     ensureStateShape(state);
     if (state.phase !== "turn") return;
     saveUndo(state);
@@ -324,6 +360,8 @@
       return;
     }
     const card = drawCard(state);
+    if (!forced) player.stats.hits++;
+    player.stats.draws++;
     addLog(state, `${player.name} hits and draws ${card.label}.`);
     state.holdAfterHit = true;
     resolveCard(state, player.id, card, { fromTurn: true });
@@ -356,6 +394,15 @@
 
   function canStay(state, player) {
     return player.status === PLAYER_STATUS.ACTIVE && !(isVengeance(state) && hasZero(player) && !player.flip7);
+  }
+
+  function expireTurn(state) {
+    if (state.phase !== "turn" || !state.turnSeconds || !state.autoStay) return;
+    // Undo of a timed action must return control with a fresh decision window.
+    state.remainingMs = state.turnSeconds * 1000;
+    const player = getPlayer(state, state.currentPlayerId);
+    if (canStay(state, player)) stay(state);
+    else hit(state, true);
   }
 
   function stay(state) {
@@ -421,6 +468,7 @@
   function resolveClassicNumberCard(state, player, card) {
     const duplicate = player.numberCards.some((existing) => existing.value === card.value);
     if (duplicate && player.hasSecondChance) {
+      player.stats.saves++;
       player.hasSecondChance = false;
       state.discard.push(card);
       player.roundScore = calculateRoundScore(player);
@@ -587,6 +635,7 @@
     if (!canReceiveCard(state, target)) { finishActionResolution(state); return; }
     state.pendingStays.push(targetId);
     const card = drawCard(state);
+    target.stats.draws++;
     addLog(state, `${target.name} accepts ${card.label} from Just One More.`);
     // Reveal the forced draw before resolving any automatic target it creates.
     state.holdAfterHit = true;
@@ -625,6 +674,7 @@
     sequence.remaining -= 1;
     sequence.drawn += 1;
     const card = drawCard(state);
+    target.stats.draws++;
     addLog(state, `${target.name} flips ${card.label} (${sequence.drawn}/${sequence.total}).`);
     if (shouldDeferInFlipSequence(state, sequence, card)) {
       sequence.deferred.push({ kind: queuedKindForCard(card), sourcePlayerId: target.id, card, context: { fromFlipThree: sequence.kind === "flipThree", fromFlipFour: sequence.kind === "flipFour" } });
@@ -820,6 +870,12 @@
       player.lastRoundScore = calculateRoundScore(player);
       player.roundScore = player.lastRoundScore;
       player.totalScore += player.lastRoundScore;
+      const stats = player.stats;
+      if (player.status === PLAYER_STATUS.BUSTED) stats.busts++;
+      if (player.flip7) stats.sevens++;
+      stats.best = Math.max(stats.best, player.lastRoundScore);
+      stats.streak = player.lastRoundScore > 0 ? stats.streak + 1 : 0;
+      stats.longest = Math.max(stats.longest, stats.streak);
       player.hasSecondChance = false;
       player.numberCards.forEach((card) => state.discard.push(card));
       player.modifierCards.forEach((card) => state.discard.push(card));
@@ -861,10 +917,10 @@
 
   function samePlayersNewGame(state) {
     ensureStateShape(state);
-    return createGame(state.players.map((player) => player.name), state.targetScore, { teacherControls: state.teacherControls, mode: state.mode });
+    return createGame(state.players.map((player) => player.name), state.targetScore, { teacherControls: state.teacherControls, mode: state.mode, turnSeconds: state.turnSeconds, autoStay: state.autoStay });
   }
 
-  const api = { restoreState, isValidTarget, uniqueNumberCount, canStay, STORAGE_KEY, MODES, PLAYER_STATUS, createDeck, shuffle, createGame, beginTurn, hit, continueAfterReveal, stay, chooseTarget, legalTargets, chooseCard, legalCardTargets, startNextRound, startTiebreak, undo, teacherEndRound, setPlayerScore, setScores, samePlayersNewGame, calculateRoundScore, cloneState, getPlayer, addLog, ensureStateShape };
+  const api = { TURN_SECONDS, expireTurn, gameAwards, restoreState, isValidTarget, uniqueNumberCount, canStay, STORAGE_KEY, MODES, PLAYER_STATUS, createDeck, shuffle, createGame, beginTurn, hit, continueAfterReveal, stay, chooseTarget, legalTargets, chooseCard, legalCardTargets, startNextRound, startTiebreak, undo, teacherEndRound, setPlayerScore, setScores, samePlayersNewGame, calculateRoundScore, cloneState, getPlayer, addLog, ensureStateShape };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.Lucky7Core = api;

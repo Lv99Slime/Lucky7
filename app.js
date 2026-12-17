@@ -14,10 +14,11 @@
     "\u{1F525}",
   ];
   const PREFS_KEY = "lucky7-classroom-preferences";
-  const prefs = { chinese: false, projector: false, quick: false };
+  const prefs = { chinese: false, projector: false, quick: false, sound: false, volume: 40 };
   try {
     const saved = JSON.parse(localStorage.getItem(PREFS_KEY));
-    for (const key of Object.keys(prefs)) prefs[key] = saved?.[key] === true;
+    for (const key of ["chinese", "projector", "quick", "sound"]) prefs[key] = saved?.[key] === true;
+    if (Number.isInteger(saved?.volume) && saved.volume > 0 && saved.volume <= 100) prefs.volume = saved.volume;
   } catch { /* Preferences are optional on shared or restricted devices. */ }
 
   const t = text => prefs.chinese ? window.Lucky7Chinese.label(text) : text;
@@ -40,7 +41,140 @@
       render();
     }, delay);
   }
-  document.addEventListener("visibilitychange", scheduleReveal);
+  const audio = window.Lucky7Audio;
+  audio.configure(prefs.sound, prefs.volume);
+  document.addEventListener("click", audio.unlock, true);
+
+  function updateSound(on, volume) {
+    prefs.sound = on;
+    prefs.volume = volume;
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* Session only. */ }
+    audio.configure(on, volume);
+    audio.unlock();
+    const toggle = app.querySelector("[data-sound]");
+    toggle?.setAttribute("aria-pressed", String(on));
+    const slider = app.querySelector("[data-volume]");
+    if (slider) {
+      slider.value = on ? volume : 0;
+      app.querySelector("[data-level]").textContent = on ? volume + "%" : t("Off");
+    }
+  }
+
+  // Compare transitions, not log strings. Repainting or resuming a game is silent.
+  let previousFrame;
+  function playTransition() {
+    const old = previousFrame;
+    if (!state) { previousFrame = null; return; }
+    previousFrame = {
+      game: state,
+      phase: state.phase,
+      reveal: state.pendingReveal,
+      statuses: state.players.map(p => p.status),
+      lucky: state.players.some(p => p.flip7),
+    };
+    if (old?.game !== state) return;
+    const changedTo = status => state.players.some((p,i) => p.status === status && old.statuses[i] !== status);
+    if (old.phase !== "gameOver" && state.phase === "gameOver") audio.play("win");
+    else if (previousFrame.lucky && !old.lucky) audio.play("lucky");
+    else if (changedTo(Core.PLAYER_STATUS.BUSTED)) audio.play("bust");
+    else if (changedTo(Core.PLAYER_STATUS.FROZEN)) audio.play("freeze");
+    else if (state.pendingReveal && old.reveal !== state.pendingReveal) audio.play("draw");
+    else if (changedTo(Core.PLAYER_STATUS.STAYED)) audio.play("stay");
+  }
+
+  // Time only the active player's Hit/Stay decision. Pausing retains the fraction
+  // of a second remaining, including on a settings repaint or tab switch.
+  let runningClock;
+  function pauseClock() {
+    if (!runningClock) return;
+    clearInterval(runningClock.interval);
+    if (runningClock.game === state && state.phase === "turn") {
+      state.remainingMs = Math.max(0, runningClock.deadline - performance.now());
+    }
+    runningClock = null;
+  }
+
+  function startClock() {
+    if (runningClock || state?.phase !== "turn" || !state.turnSeconds ||
+        document.hidden || app.querySelector("dialog[open]")) return;
+    const timer = app.querySelector("[data-clock]");
+    if (!timer) return;
+    const clock = { game: state, deadline: performance.now() + state.remainingMs };
+    let lastSecond = Math.ceil(state.remainingMs / 1000);
+    function tick() {
+      if (runningClock !== clock) return;
+      const ms = Math.max(0, clock.deadline - performance.now());
+      const seconds = Math.ceil(ms / 1000);
+      timer.classList.toggle("urgent", seconds <= 3);
+      timer.style.setProperty("--remaining", ms / (state.turnSeconds * 1000));
+      const output = timer.querySelector("strong");
+      if (!seconds) {
+        pauseClock();
+        output.textContent = t("Time’s up!");
+        if (lastSecond) audio.play("time");
+        if (state.autoStay) {
+          Core.expireTurn(state);
+          render();
+        } else if (lastSecond) saveState();
+        return;
+      }
+      if (seconds <= 3 && seconds !== lastSecond) audio.play("tick");
+      output.textContent = seconds + (prefs.chinese ? " 秒" : "s");
+      lastSecond = seconds;
+    }
+    runningClock = clock;
+    clock.interval = setInterval(tick, 100);
+    tick();
+  }
+
+  function suspendPlay() {
+    pauseClock();
+    clearTimeout(revealTimer);
+    if (state?.phase === "turn" && state.turnSeconds) saveState(true);
+  }
+
+  function resumePlay() {
+    scheduleReveal();
+    startClock();
+  }
+
+  document.addEventListener("visibilitychange", () => document.hidden ? suspendPlay() : resumePlay());
+  window.addEventListener("pagehide", suspendPlay);
+  window.addEventListener("pageshow", event => { if (event.persisted) resumePlay(); });
+
+  function renderClock() {
+    if (state.phase !== "turn" || !state.turnSeconds) return "";
+    const text = !state.autoStay ? "Reminder only" : Core.canStay(state, currentPlayer()) ? "Auto Stay" : "Auto Hit · The Zero";
+    return html`<div data-clock class="turn-clock">
+      <span>${t(text)}</span><strong role="timer"></strong>
+      <div aria-hidden="true"></div>
+    </div>`;
+  }
+
+  function renderPaceSetup() {
+    return html`
+      <fieldset class="pace-setup">
+        <legend>${t("Classroom settings")}</legend>
+        <label>${t("Turn timer")}
+          <select data-seconds>
+            ${Core.TURN_SECONDS.map(n => `<option value="${n}" ${setup.turnSeconds === n ? "selected" : ""}>${n ? n + (prefs.chinese ? " 秒" : "s") : t("Unlimited")}</option>`).join("")}
+          </select>
+        </label>
+        <label data-timeout-row ${setup.turnSeconds ? "" : "hidden"}>${t("When time runs out")}
+          <select data-timeout>
+            <option value="alert">${t("Reminder only")}</option>
+            <option value="stay" ${setup.autoStay ? "selected" : ""}>${t("Auto Stay")}</option>
+          </select>
+        </label>
+        <small data-zero-hint ${setup.turnSeconds && setup.autoStay && setup.mode === "vengeance" ? "" : "hidden"}>${t("With The Zero, time-out draws one card instead.")}</small>
+        <label>${t("Sound effects")}
+          <input type="range" min="0" max="100" step="5" value="${prefs.sound ? prefs.volume : 0}" data-volume>
+          <output data-level>${prefs.sound ? prefs.volume + "%" : t("Off")}</output>
+        </label>
+      </fieldset>`;
+  }
+
+
 
   function renderPreferences() {
     const zh = prefs.chinese;
@@ -55,6 +189,9 @@
         <button data-pref="quick" aria-pressed="${prefs.quick}" title="${quickHint}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l9 7-9 7zm10 0 9 7-9 7z"/></svg>
           ${zh ? "快速" : "Quick"}
+        </button>
+        <button data-sound aria-pressed="${prefs.sound}" aria-label="${t("Sound effects")}" title="${t("Sound effects")}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3z"/><path class="waves" d="M15 8q4 4 0 8m3-11q7 7 0 14"/><path class="silent" d="M16 9l6 6m-6 0 6-6"/></svg>
         </button>
         ${prefs.projector && document.fullscreenEnabled ? '<button data-fullscreen></button>' : ""}
       </nav>
@@ -74,6 +211,24 @@
   document.addEventListener("fullscreenchange", syncFullscreen);
 
   function bindPreferences() {
+    app.querySelector("[data-sound]").onclick = () => {
+      updateSound(!prefs.sound, prefs.volume);
+      audio.play("stay");
+    };
+    const slider = app.querySelector("[data-volume]");
+    if (slider) {
+      slider.oninput = () => updateSound(slider.valueAsNumber > 0, slider.valueAsNumber || prefs.volume);
+      slider.onchange = () => audio.play("stay");
+      const seconds = app.querySelector("[data-seconds]");
+      const timeout = app.querySelector("[data-timeout]");
+      seconds.onchange = timeout.onchange = () => {
+        setup.turnSeconds = Number(seconds.value);
+        setup.autoStay = timeout.value === "stay";
+        app.querySelector("[data-timeout-row]").hidden = !setup.turnSeconds;
+        app.querySelector("[data-zero-hint]").hidden = !setup.turnSeconds || !setup.autoStay || setup.mode !== "vengeance";
+      };
+    }
+
     for (const button of app.querySelectorAll("[data-pref]")) {
       const key = button.dataset.pref;
       button.onclick = () => {
@@ -98,6 +253,7 @@
     }
   }
 
+  let lastSave;
   let storageNotice = "";
   let state = loadState();
   let setup = {
@@ -108,14 +264,20 @@
     customTarget: 150,
     mode: "classic",
     teacherControls: true,
+    turnSeconds: 0,
+    autoStay: false,
   };
   let view = state ? state.phase : "home";
   let lastScreen = "";
 
-  function saveState() {
+  function saveState(timerOnly = false) {
     if (!state) return;
     try {
-      localStorage.setItem(Core.STORAGE_KEY, JSON.stringify(state));
+      // A hidden tab must not overwrite a newer game just to store a countdown.
+      if (timerOnly && localStorage.getItem(Core.STORAGE_KEY) !== lastSave) return;
+      const serialized = JSON.stringify(state);
+      localStorage.setItem(Core.STORAGE_KEY, serialized);
+      lastSave = serialized;
       storageNotice = "";
     } catch {
       storageNotice = "Game not saved. Keep this tab open to continue playing.";
@@ -158,6 +320,7 @@
   }
 
   function render() {
+    pauseClock();
     clearTimeout(revealTimer);
     document.documentElement.lang = prefs.chinese ? "zh-HK" : "en";
     document.title = t("Lucky 7 Classroom");
@@ -172,7 +335,8 @@
     app.innerHTML = renderPreferences() + (storageNotice ? `<p class="storage-notice" role="alert">${escapeText(t(storageNotice))}</p>` : "") + content;
     bindEvents();
     bindPreferences();
-    scheduleReveal();
+    playTransition();
+    resumePlay();
     const screen = state ? [view, state.round, actorId(), state.pendingReveal?.card?.id,
       state.pendingTarget?.card?.id, state.pendingCardPick?.card?.id].join("/") : view;
     if (screen !== lastScreen) {
@@ -327,6 +491,7 @@
             <span>${t("Custom target")}</span>
             <input type="number" required step="1" min="30" max="999" data-action="custom-target" value="${setup.customTarget}" ${setup.target === "custom" ? "" : "disabled"} />
           </label>
+          ${renderPaceSetup()}
           <label class="toggle">
             <input type="checkbox" data-action="teacher-controls" ${setup.teacherControls ? "checked" : ""} />
             <span>${t("Teacher controls")}</span>
@@ -452,6 +617,7 @@
     const cards = [...player.numberCards, ...player.modifierCards];
     return html`
       <section class="player-stage">
+        ${renderClock()}
         <div class="turn-score">
           <span>${t("Round")} <strong>${player.roundScore}</strong></span>
           <span>${t("Total")} <strong>${player.totalScore}</strong></span>
@@ -837,6 +1003,39 @@
     `;
   }
 
+  function renderResults() {
+    const awards = {
+      hits: ["🃏", "Just One More… Again", "講好最後一張㗎喎", "Voluntary hits"],
+      longest: ["🛍️", "Bag It Like a Pro", "袋袋都平安", "Consecutive scoring rounds"],
+      sevens: ["🏪", "Seventh Heaven Regular", "七仔常客", "Lucky 7 bonuses"],
+      best: ["🍱", "One-Round Buffet", "一鋪食到飽", "Best round"],
+      saves: ["🎬", "Plot Armour Activated", "命仔有 Take 2", "Second Chance saves"],
+      busts: ["🎆", "Fireworks Director", "煙花匯演總監", "Rounds busted"],
+    };
+    const medals = Core.gameAwards(state).map(({key, value, winners}) => {
+      const [icon, en, zh, metric] = awards[key];
+      const names = winners.map(p => escapeText(p.name)).join(" · ");
+      return html`<li><span aria-hidden="true">${icon}</span>
+        <div><b>${prefs.chinese ? zh : en}</b>
+          <strong>${names}</strong><small>${t(metric)} · ${value}</small>
+        </div></li>`;
+    }).join("");
+    const players = state.players.slice().sort((a,b) => b.totalScore - a.totalScore);
+    const rows = players.map(p => html`
+      <tr><th scope="row">${escapeText(playerAvatar(p))} ${escapeText(p.name)}</th>
+        <td>${p.totalScore}</td><td>${p.stats.draws}</td><td>${p.stats.busts}</td>
+        <td>${p.stats.sevens}</td><td>${p.stats.best}</td>
+      </tr>`).join("");
+    return html`<div class="match-results">
+      ${state.partialStats ? `<p class="storage-notice">${t("Older save: only totals include play before the update.")}</p>` : ""}
+      <table><thead><tr>
+        ${["Player","Total","Draws","Busts","Lucky 7s","Best round"].map(label => `<th scope="col">${t(label)}</th>`).join("")}
+      </tr></thead><tbody>${rows}</tbody></table>
+      <p>${t("Draws include forced cards but exclude the opening deal.")}</p>
+      ${medals ? `<h3>${t("Table awards")}</h3><ul>${medals}</ul>` : ""}
+    </div>`;
+  }
+
   function renderGameOver() {
     const winners = state.winnerIds.map((id) => Core.getPlayer(state, id)).filter(Boolean);
     const winnerText = winners.map((player) => player.name).join(", ");
@@ -847,6 +1046,7 @@
           <h1>${escapeText(winnerText)} ${prefs.chinese ? "勝出" : "wins"}</h1>
           <p>${escapeText(displayText(state.gameOverReason))}</p>
           ${renderScoreboard()}
+          <button class="primary big results-button" data-action="results">${t("Stats & awards")}</button>
           <div class="hero-actions">
             <button class="primary big" data-action="same-players">${t("Same Players Again")}</button>
             <button class="secondary big" data-action="new-game">${t("New Game")}</button>
@@ -899,10 +1099,11 @@
           event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
     });
     dialog.addEventListener("close", () => dialog.remove(), {once: true});
+    pauseClock();
     clearTimeout(revealTimer);
     app.querySelector(".auto-next")?.classList.remove("auto-next");
-    dialog.addEventListener("close", scheduleReveal, {once: true});
-    if (title === "Game Log" || title === "Rules Summary") {
+    dialog.addEventListener("close", resumePlay, {once: true});
+    if (title === "Game Log" || title === "Rules Summary" || title === "Stats & awards") {
       const heading = dialog.querySelector("h2");
       heading.setAttribute("tabindex", "-1");
       heading.setAttribute("autofocus", "");
@@ -1052,7 +1253,7 @@
       if (setup.target === "custom" && !app.querySelector('[data-action="custom-target"]').reportValidity()) return;
       if (!Core.isValidTarget(target)) return;
       const names = setup.names.slice(0, setup.count).map((name, index) => name?.trim() || playerLabel(index));
-      state = Core.createGame(names, target, { teacherControls: setup.teacherControls, mode: setup.mode });
+      state = Core.createGame(names, target, { teacherControls: setup.teacherControls, mode: setup.mode, turnSeconds: setup.turnSeconds, autoStay: setup.autoStay });
       applyAvatars(state, setup.avatars);
       render();
     }
@@ -1085,23 +1286,31 @@
       render();
     }
     if (action === "teacher-end-round") {
-      if (!confirm(t("End this round and bank all current scores?"))) return;
+      pauseClock();
+      if (!confirm(t("End this round and bank all current scores?"))) {
+        startClock();
+        return;
+      }
       Core.teacherEndRound(state);
       render();
     }
     if (action === "toggle-score-editor") {
       editScores();
     }
+    if (action === "results") {
+      showModal("Stats & awards", renderResults());
+    }
     if (action === "show-log") {
       showModal("Game Log", renderLogBody());
     }
     if (action === "new-game") {
+      pauseClock();
       if (confirm(t("Start a new game? Current progress will be cleared."))) {
         clearSavedState();
         state = null;
         view = "setup";
         render();
-      }
+      } else startClock();
     }
     if (action === "same-players") {
       const avatars = state.players.map((player) => player.avatar);

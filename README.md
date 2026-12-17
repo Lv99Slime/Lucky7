@@ -71,3 +71,10 @@ The top bar works both during setup and mid-game. The browser remembers the thre
 - **Quick / 快速** skips Ready and automatically advances reveals after 1.8 seconds for ordinary draws or 2.8 seconds for busts and other transitions. Use Continue now to advance sooner. Opening a dialog or hiding the tab pauses automatic reveals. The timer restarts on return. Choosing a target, picking a card, hitting, staying and starting another round still require a person.
 
 To use the downloaded build, extract the ZIP and open `index.html` beside `app.js`, `game-core.js`, `i18n.js`, `styles.css` and the `assets` folder. Local-file storage support depends on the browser.
+
+## v1.4 and v1.5 classroom features
+
+- On the target score screen, set a decision timer of 5, 10, 15 or 30 seconds. The default is unlimited. With **Reminder only** the player keeps control after expiry. **Auto Stay** banks the hand on expiry, or draws once when The Zero prevents staying. Only Hit/Stay decisions are timed. Dialogs and hidden tabs pause the clock. Quick mode and the decision timer operate independently.
+- Sound starts off. Use the speaker button to toggle sound and the setup slider to set volume. The browser synthesizes short cues locally using Web Audio. Keep `audio.js` next to `app.js` when distributing the game.
+- After the game, open **Stats & awards** for totals, cards drawn, busts, Lucky 7 bonuses and best round. Card counts include forced draws but exclude opening cards. The voluntary Hit award excludes forced draws. Streaks count consecutive participating rounds with positive scores. Teacher edits change totals only.
+- Awards never affect scores. Tied players share an award, zero counts earn nothing, and the streak award requires at least two rounds. Undo restores counters, rematches start fresh and older saves flag partial statistics. No probability hints appear during play.

@@ -93,6 +93,9 @@ test("Swap giving Ada seven unique numbers and busting Ben must settle once", ()
   ])
     C.chooseCard(s, p.id, "numberCards", p.numberCards[i].id);
   assert.equal(a.flip7, true);
+  assert.equal(a.stats.sevens, 1);
+  assert.equal(a.stats.best, 55);
+  assert.equal(b.stats.busts, 1);
   assert.equal(b.status, "Busted");
   assert.equal(a.totalScore, a.lastRoundScore);
   assert.deepEqual(
@@ -190,4 +193,126 @@ test("Last opening card auto-targets Flip Three without skipping its reveals", (
   }
   assert.equal(s.phase, "pass");
   assert.equal(s.currentPlayerId, "p3");
+});
+
+test("Draws exclude the deal and distinguish voluntary hits from forced cards", () => {
+  const s = deal([1, 2, 3, "flipFour", 4, 5, 6, 8]);
+  hit(s);
+  C.chooseTarget(s, "p2");
+  for (let i = 0; i < 4; i++) C.continueAfterReveal(s);
+  assert.deepEqual(
+    s.players.map((p) => [p.stats.hits, p.stats.draws]),
+    [
+      [1, 1],
+      [0, 4],
+      [0, 0],
+    ],
+  );
+  const restored = C.restoreState(JSON.parse(JSON.stringify(s)));
+  assert.equal(restored.players[1].stats.draws, 4);
+  const undone = C.undo(restored);
+  assert.equal(undone.players[1].stats.draws, 0);
+  assert.equal(undone.players[0].stats.draws, 1);
+});
+
+test("Round stats, shared awards and rematches survive score edits and Undo", () => {
+  const s = deal([2, 3, 4, 2]);
+  s.teacherControls = true;
+  hit(s);
+  C.beginTurn(s);
+  C.setScores(s, [200, 0, 0]);
+  C.stay(s);
+  C.beginTurn(s);
+  C.stay(s);
+  assert.equal(s.phase, "gameOver");
+  assert.equal(s.players[0].stats.busts, 1);
+  assert.deepEqual(
+    s.players.map((p) => p.stats.best),
+    [0, 3, 4],
+  );
+  assert.equal(C.undo(s).players[0].stats.busts, 0);
+  assert.equal(
+    C.gameAwards(s).some((a) => a.key === "sevens"),
+    false,
+  );
+  s.players[1].stats.best = 4;
+  assert.deepEqual(
+    C.gameAwards(s)
+      .find((a) => a.key === "best")
+      .winners.map((p) => p.id),
+    ["p2", "p3"],
+  );
+  assert.deepEqual(C.gameAwards(C.samePlayersNewGame(s)), []);
+});
+
+test("Second Chance saves are counted separately from busts", () => {
+  const s = deal([2, 3, 4, "secondChance", 2], "classic");
+  hit(s);
+  for (let i = 0; i < 2; i++) {
+    C.beginTurn(s);
+    C.stay(s);
+  }
+  hit(s);
+  assert.equal(s.players[0].stats.saves, 1);
+  assert.equal(s.players[0].stats.busts, 0);
+  assert.equal(C.undo(s).players[0].stats.saves, 0);
+});
+
+test("Automatic timeout respects The Zero and grants a full timer after Undo", () => {
+  const s = deal(["zero", 2, 3, 4]);
+  s.turnSeconds = 5;
+  s.autoStay = true;
+  C.expireTurn(s);
+  assert.equal(s.phase, "pass");
+  C.beginTurn(s);
+  C.expireTurn(s);
+  assert.equal(s.phase, "reveal");
+  assert.equal(s.players[0].stats.draws, 1);
+  assert.equal(s.players[0].stats.hits, 0);
+  C.continueAfterReveal(s);
+  C.beginTurn(s);
+  s.remainingMs = 0;
+  C.expireTurn(s);
+  assert.equal(s.players[1].status, "Stayed");
+  const undo = C.undo(s);
+  assert.equal(undo.remainingMs, 5000);
+  assert.equal(undo.players[1].status, "Active");
+  const replay = C.samePlayersNewGame(s);
+  assert.equal(replay.turnSeconds, 5);
+  assert.ok(replay.autoStay);
+});
+
+test("Pre-statistics saves still load, with partial data explicitly marked", () => {
+  const s = deal([1, 2, 3]);
+  for (const p of s.players) delete p.stats;
+  delete s.turnSeconds;
+  const restored = C.restoreState(s);
+  assert.ok(restored.partialStats);
+  assert.equal(restored.turnSeconds, 0);
+  assert.equal(restored.players[0].stats.best, 0);
+});
+
+test("Score streaks reward consecutive positive rounds and reset on zero", () => {
+  const s = deal([2, 3, 4, 2]);
+  s.teacherControls = true;
+  for (let i = 0; i < 2; i++) {
+    C.beginTurn(s);
+    C.teacherEndRound(s);
+    const deck = C.createDeck(s.mode);
+    s.deck = [2, 3, 4, 2].map(
+      (n) =>
+        deck.splice(
+          deck.findIndex((c) => c.type === "number" && c.value === n),
+          1,
+        )[0],
+    );
+    C.startNextRound(s);
+  }
+  assert.equal(s.players[0].stats.longest, 2);
+  hit(s);
+  C.beginTurn(s);
+  C.teacherEndRound(s);
+  assert.equal(s.players[0].stats.streak, 0);
+  assert.equal(s.players[0].stats.longest, 2);
+  assert.equal(s.players[1].stats.longest, 3);
 });

@@ -246,3 +246,114 @@ test("Fullscreen is optional and exits when projection is disabled", async (t) =
   await page.waitForFunction(() => !document.fullscreenElement);
   assert.equal(await page.locator("[data-fullscreen]").count(), 0);
 });
+
+async function timedGame(page, click, action) {
+  await page.clock.install();
+  await click("go-mode");
+  await click("go-target");
+  await page.selectOption("[data-seconds]", "5");
+  await page.selectOption("[data-timeout]", action);
+  await click("start-game");
+  await page.clock.fastForward(6000);
+  assert.equal(await page.locator(".ready-button").count(), 1);
+  await click("begin-turn");
+}
+
+test("Timer pauses in dialogs, preserves time on language change and handles Undo", async (t) => {
+  const { page, click } = await open(t, 5);
+  await timedGame(page, click, "stay");
+  await page.clock.fastForward(2200);
+  await click("show-rules");
+  await page.clock.fastForward(6500);
+  assert.match(await page.innerText("h1"), /Ada/);
+  await click("close-modal");
+  await page.waitForSelector("dialog", { state: "detached" });
+  await page.click('[data-pref="chinese"]');
+  await page.clock.fastForward(3200);
+  assert.match(await page.innerText("h1"), /Ben/);
+  await click("undo");
+  assert.match(await page.innerText("h1"), /Ada/);
+  assert.match(await page.innerText("[data-clock]"), /5 秒/);
+});
+
+test("Alert-only expiry keeps the player's decision, including after reload", async (t) => {
+  const { page, click } = await open(t, 5);
+  await timedGame(page, click, "alert");
+  await page.clock.fastForward(6000);
+  assert.match(await page.innerText("[data-clock]"), /Time’s up/);
+  await page.reload();
+  assert.match(await page.innerText("[data-clock]"), /Time’s up/);
+  await click("stay");
+  assert.match(await page.innerText("h1"), /Ben/);
+});
+
+test("Sound is opt-in, adjustable and can be muted during play", async (t) => {
+  const { page, click } = await open(t, 5);
+  await page.evaluate(() => {
+    window.notes = 0;
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (...args) {
+      window.notes++;
+      return start.apply(this, args);
+    };
+  });
+  await click("go-mode");
+  await click("go-target");
+  assert.equal(
+    await page.getAttribute("[data-sound]", "aria-pressed"),
+    "false",
+  );
+  await page.click("[data-sound]");
+  await page.focus("[data-volume]");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.innerText("[data-level]"), "45%");
+  await click("start-game");
+  await click("begin-turn");
+  const before = await page.evaluate(() => window.notes);
+  await click("hit");
+  const after = await page.evaluate(() => window.notes);
+  assert.ok(after > before);
+  await page.click("[data-sound]");
+  await click("continue-reveal");
+  await click("begin-turn");
+  await click("stay");
+  assert.equal(await page.evaluate(() => window.notes), after);
+  await page.reload();
+  assert.equal(
+    await page.getAttribute("[data-sound]", "aria-pressed"),
+    "false",
+  );
+});
+
+test("Game over shows bilingual awards, reload keeps results and replay resets them", async (t) => {
+  const { page, click } = await open(t, 5);
+  await click("go-mode");
+  await click("go-target");
+  await click("start-game");
+  await click("begin-turn");
+  await page.click("summary");
+  await click("toggle-score-editor");
+  await page.locator("dialog input").first().fill("201");
+  await page.click("form button");
+  await click("stay");
+  await click("begin-turn");
+  await page.click("summary");
+  page.once("dialog", (d) => d.accept());
+  await click("teacher-end-round");
+  await click("results");
+  assert.equal(await page.locator(".match-results tbody tr").count(), 4);
+  assert.match(await page.innerText(".match-results"), /One-Round Buffet/);
+  await page.reload();
+  await page.click('[data-pref="chinese"]');
+  await click("results");
+  assert.match(await page.innerText(".match-results"), /一鋪食到飽/);
+  await click("close-modal");
+  await click("same-players");
+  assert.ok(
+    await page.evaluate(() =>
+      JSON.parse(localStorage.getItem(Lucky7Core.STORAGE_KEY)).players.every(
+        (p) => !p.stats.best,
+      ),
+    ),
+  );
+});
