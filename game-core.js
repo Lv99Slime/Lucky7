@@ -266,7 +266,7 @@
         const card = drawCard(state);
         addLog(state, `${player.name} receives starting card ${card.label}.`);
         resolveCard(state, playerId, card, { fromInitialDeal: true });
-        if (!state.initialDeal || ["selectTarget", "selectCard", "autoTarget"].includes(state.phase) || isRoundOver(state)) return;
+        if (!state.initialDeal || state.pendingReveal || ["selectTarget", "selectCard", "autoTarget"].includes(state.phase) || isRoundOver(state)) return;
       }
       state.initialDeal.index += 1;
     }
@@ -847,12 +847,24 @@
   function teacherEndRound(state) { ensureStateShape(state); if (!state.teacherControls || state.phase !== "turn") return; saveUndo(state); finalizeRound(state, "Teacher ended the round."); }
   function setPlayerScore(state, playerId, score) { ensureStateShape(state); if (!state.teacherControls) return; const player = getPlayer(state, playerId); if (!player) return; saveUndo(state); player.totalScore = Math.max(0, Number(score) || 0); addLog(state, `${player.name}'s total score was set to ${player.totalScore}.`); }
 
+  function setScores(state, scores) {
+    if (!state.teacherControls || state.phase !== "turn" || scores.length !== state.players.length ||
+        scores.some(score => !Number.isSafeInteger(score) || score < 0)) return;
+    if (!scores.some((score, i) => score !== state.players[i].totalScore)) return;
+    saveUndo(state);
+    state.players.forEach((player, i) => {
+      if (player.totalScore === scores[i]) return;
+      player.totalScore = scores[i];
+      addLog(state, `${player.name}'s total score was set to ${player.totalScore}.`);
+    });
+  }
+
   function samePlayersNewGame(state) {
     ensureStateShape(state);
     return createGame(state.players.map((player) => player.name), state.targetScore, { teacherControls: state.teacherControls, mode: state.mode });
   }
 
-  const api = { restoreState, isValidTarget, uniqueNumberCount, canStay, STORAGE_KEY, MODES, PLAYER_STATUS, createDeck, shuffle, createGame, beginTurn, hit, continueAfterReveal, stay, chooseTarget, legalTargets, chooseCard, legalCardTargets, startNextRound, startTiebreak, undo, teacherEndRound, setPlayerScore, samePlayersNewGame, calculateRoundScore, cloneState, getPlayer, addLog, ensureStateShape };
+  const api = { restoreState, isValidTarget, uniqueNumberCount, canStay, STORAGE_KEY, MODES, PLAYER_STATUS, createDeck, shuffle, createGame, beginTurn, hit, continueAfterReveal, stay, chooseTarget, legalTargets, chooseCard, legalCardTargets, startNextRound, startTiebreak, undo, teacherEndRound, setPlayerScore, setScores, samePlayersNewGame, calculateRoundScore, cloneState, getPlayer, addLog, ensureStateShape };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.Lucky7Core = api;

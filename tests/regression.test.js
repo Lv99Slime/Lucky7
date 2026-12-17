@@ -95,8 +95,14 @@ test("Swap giving Ada seven unique numbers and busting Ben must settle once", ()
   assert.equal(a.flip7, true);
   assert.equal(b.status, "Busted");
   assert.equal(a.totalScore, a.lastRoundScore);
-  assert.deepEqual(s.players.map(p => p.totalScore), [55, 0, 3]);
-  assert.equal(s.log.filter(e => e.message.startsWith("Round 1 ended")).length, 1);
+  assert.deepEqual(
+    s.players.map((p) => p.totalScore),
+    [55, 0, 3],
+  );
+  assert.equal(
+    s.log.filter((e) => e.message.startsWith("Round 1 ended")).length,
+    1,
+  );
 });
 test("Classic Flip Three must not lose Freeze on last active player bust", () => {
   const s = deal([1, 2, 3, "flipThree", "freeze", 3], "classic");
@@ -116,7 +122,10 @@ test("Classic Flip Three must not lose Freeze on last active player bust", () =>
 
 test("A forced Flip Four resolves even when only one target remains", () => {
   let s = deal([1, 2, 3, 4, 2, 3, "justOneMore", "flipFour", 5, 6, 8, 9]);
-  hit(s); hit(s); hit(s); hit(s);
+  hit(s);
+  hit(s);
+  hit(s);
+  hit(s);
   assert.equal(s.pendingReveal.card.type, "flipFour");
   s = C.ensureStateShape(JSON.parse(JSON.stringify(s)));
   C.continueAfterReveal(s);
@@ -141,7 +150,44 @@ test("Resume a nested action and reject incomplete or incompatible saves", () =>
   C.chooseTarget(s, "p3");
   const restored = C.restoreState(JSON.parse(JSON.stringify(s)));
   C.continueAfterReveal(restored);
-  assert.deepEqual(restored.players.map(p => p.status), ["Active", "Stayed", "Stayed"]);
-  for (const patch of [{version: 99}, {phase: "unknown"}, {players: []}, {pendingReveal: null}])
-    assert.equal(C.restoreState({...s, ...patch}), null);
+  assert.deepEqual(
+    restored.players.map((p) => p.status),
+    ["Active", "Stayed", "Stayed"],
+  );
+  for (const patch of [
+    { version: 99 },
+    { phase: "unknown" },
+    { players: [] },
+    { pendingReveal: null },
+  ])
+    assert.equal(C.restoreState({ ...s, ...patch }), null);
+});
+
+test("Teacher edits are atomic and undo together", () => {
+  const s = deal([1, 2, 3]);
+  C.beginTurn(s);
+  s.teacherControls = true;
+  C.setScores(s, [21, 22, 23]);
+  C.setScores(s, [6, -3, 4]);
+  assert.deepEqual(
+    s.players.map((p) => p.totalScore),
+    [21, 22, 23],
+  );
+  assert.deepEqual(
+    C.undo(s).players.map((p) => p.totalScore),
+    [0, 0, 0],
+  );
+});
+
+test("Last opening card auto-targets Flip Three without skipping its reveals", () => {
+  const s = deal(["freeze", "freeze", "flipThree", 1, 2, 3], "classic");
+  C.chooseTarget(s, "p1");
+  C.chooseTarget(s, "p2");
+  for (const value of [1, 2, 3]) {
+    assert.equal(s.phase, "reveal");
+    assert.equal(s.pendingReveal.card.value, value);
+    C.continueAfterReveal(s);
+  }
+  assert.equal(s.phase, "pass");
+  assert.equal(s.currentPlayerId, "p3");
 });

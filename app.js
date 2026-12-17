@@ -25,7 +25,7 @@
     teacherControls: true,
   };
   let view = state ? state.phase : "home";
-  let scoreEditorOpen = false;
+  let lastScreen = "";
 
   function saveState() {
     if (!state) return;
@@ -80,6 +80,15 @@
     const content = state ? renderGameView() : renderSetupView();
     app.innerHTML = (storageNotice ? `<p class="storage-notice" role="alert">${escapeText(storageNotice)}</p>` : "") + content;
     bindEvents();
+    const screen = state ? [view, state.round, actorId(), state.pendingReveal?.card?.id,
+      state.pendingTarget?.card?.id, state.pendingCardPick?.card?.id].join("/") : view;
+    if (screen !== lastScreen) {
+      lastScreen = screen;
+      window.scrollTo(0, 0);
+      const heading = app.querySelector("h1, h2");
+      heading?.setAttribute("tabindex", "-1");
+      heading?.focus({ preventScroll: true });
+    }
   }
 
   function renderSetupView() {
@@ -102,10 +111,10 @@
         <section class="hero">
           <div class="brand-row">
             <span class="brand-mark">7</span>
-            <span class="pill">Classroom pass-and-play</span>
+            <span class="pill">3–8 players · One device</span>
           </div>
           <h1>Lucky 7 Classroom</h1>
-          <p>Private classroom game inspired by press-your-luck card play. No official art, no login, one shared device.</p>
+          <p>Draw a card or bank your points. Collect seven different numbers for a +15 bonus!</p>
           <div class="hero-card-fan" aria-hidden="true">
             <span class="sample-card number">7</span>
             <span class="sample-card bonus">+10</span>
@@ -124,38 +133,31 @@
   function renderPlayerSetup() {
     const rows = Array.from({ length: setup.count }, (_, index) => {
       const selectedAvatar = setup.avatars[index] || avatarChoices[index % avatarChoices.length];
-      const avatarButtons = avatarChoices
-        .map((avatar) => {
-          const selected = avatar === selectedAvatar;
-          return `<button class="avatar-choice ${selected ? "selected" : ""}" data-avatar-index="${index}" data-avatar="${escapeText(avatar)}" aria-label="Player ${index + 1} avatar ${escapeText(avatar)}">${escapeText(avatar)}</button>`;
-        })
-        .join("");
       return html`
         <div class="player-name-card">
-          <div class="avatar-picker" role="group" aria-label="Player ${index + 1} avatar">${avatarButtons}</div>
-          <label class="field player-name">
-            <span>Player ${index + 1}</span>
-            <input data-name-index="${index}" value="${escapeText(setup.names[index] || `Player ${index + 1}`)}" />
+          <button class="avatar-trigger" data-choose-avatar="${index}" aria-haspopup="dialog"
+            aria-label="Change avatar for player ${index+1}">${escapeText(selectedAvatar)}</button>
+          <label class="player-name">
+            <span>${index+1}</span>
+            <input data-name-index="${index}" aria-label="Player ${index+1}" maxlength="24"
+              placeholder="Player ${index+1}" value="${escapeText(setup.names[index])}" />
           </label>
         </div>
       `;
     }).join("");
     return html`
       <main class="setup-screen">
-        <header class="screen-header setup-header">
+        <header class="screen-header setup-header players-header">
           <button class="icon-button" data-action="home" aria-label="Back">Back</button>
           <div>
             <p class="eyebrow">Setup</p>
             <h1>Players</h1>
           </div>
+          <select aria-label="Number of players" data-action="player-count">
+              ${[3, 4, 5, 6, 7, 8].map((count) => `<option value="${count}" ${setup.count === count ? "selected" : ""}>${count}</option>`).join("")}
+          </select>
         </header>
         <section class="panel setup-panel">
-          <label class="field">
-            <span>Number of players</span>
-            <select data-action="player-count">
-              ${[3, 4, 5, 6, 7, 8].map((count) => `<option value="${count}" ${setup.count === count ? "selected" : ""}>${count}</option>`).join("")}
-            </select>
-          </label>
           <div class="name-grid">${rows}</div>
           <div class="button-row">
             <button class="secondary" data-action="random-names">Random Names</button>
@@ -168,14 +170,14 @@
   }
   function renderModeSetup() {
     const modes = [
-      { value: "classic", icon: "7", label: "Classic", meta: "Original classroom rules" },
-      { value: "vengeance", icon: "V", label: "With Vengeance", meta: "New take-that cards" },
+      { value: "classic", icon: "7", label: "Classic", meta: "Freeze, Flip Three and Second Chance" },
+      { value: "vengeance", icon: "V", label: "With Vengeance", meta: "Steal, swap and challenge other players" },
     ];
     const modeOptions = modes
       .map((option) => {
         const selected = setup.mode === option.value;
         return html`
-          <button class="choice mode-choice ${selected ? "selected" : ""}" data-mode="${option.value}">
+          <button class="choice mode-choice ${selected ? "selected" : ""}" aria-pressed="${selected}" data-mode="${option.value}">
             <span class="choice-icon card-mode-icon">${escapeText(option.icon)}</span>
             <strong>${escapeText(option.label)}</strong>
             <small>${escapeText(option.meta)}</small>
@@ -203,13 +205,13 @@
     const options = [
       { value: 100, icon: "100", label: "Short 100", meta: "Fast lesson closer" },
       { value: 200, icon: "200", label: "Standard 200", meta: "Full classroom game" },
-      { value: "custom", icon: "TGT", label: "Custom", meta: `${setup.customTarget || 150} point target` },
+      { value: "custom", icon: "TGT", label: "Custom", meta: "30–999 points" },
     ];
     const targetOptions = options
       .map((option) => {
         const selected = setup.target === option.value;
         return html`
-          <button class="choice target-choice ${selected ? "selected" : ""}" data-target="${option.value}">
+          <button class="choice target-choice ${selected ? "selected" : ""}" aria-pressed="${selected}" data-target="${option.value}">
             <span class="choice-icon">${escapeText(option.icon)}</span>
             <strong>${escapeText(option.label)}</strong>
             <small>${escapeText(option.meta)}</small>
@@ -255,7 +257,9 @@
           <p>Hit to draw. Stay to bank your round score. Duplicate number = bust, unless Second Chance saves you.</p>
           <p>Number cards score their value. x2 doubles number total first, then + cards add after.</p>
           <p>Freeze banks a target's score and removes them from the round. Flip Three forces a target to take up to three cards.</p>
-          <p>Seven different number cards ends the round immediately and gives that player +15.</p>
+          <p>Seven different numbers end the round immediately and give that player +15.</p>
+          <h2>With Vengeance</h2>
+          <p>Special numbers, negative modifiers, Steal, Swap and Discard replace the Classic extras. Even players who stayed can be targeted.</p>
           <button class="primary wide" data-action="go-setup">Start Setup</button>
         </section>
       </main>
@@ -274,23 +278,25 @@
     return renderMainGame();
   }
 
+  // The player acting on a card may differ from the owner of the normal turn.
+  function actorId() {
+    if (state.phase === "selectTarget") return state.pendingTarget.sourcePlayerId;
+    if (state.phase === "selectCard") return state.pendingCardPick.sourcePlayerId;
+    if (state.phase === "reveal") return state.pendingReveal.playerId;
+    return state.currentPlayerId;
+  }
+
   function renderTopBar() {
+    const actor = Core.getPlayer(state, actorId());
     return html`
       <header class="game-topbar">
         <div>
-          <p class="eyebrow">Round ${state.round}</p>
-          <h1><span class="player-avatar">${escapeText(playerAvatar(currentPlayer()))}</span>${escapeText(currentPlayer()?.name || "Lucky 7")}</h1>
+          <p class="eyebrow">Round ${state.round} · ${escapeText(modeLabel())}</p>
+          <h1><span class="player-avatar">${escapeText(playerAvatar(actor))}</span>${escapeText(actor?.name)}</h1>
         </div>
-        <div class="topbar-stats">
-          <div class="deck-pill">
-            <span>${state.deck.length}</span>
-            <small>cards left</small>
-          </div>
-          <div class="mode-pill">${escapeText(modeLabel())}</div>
-          <div class="target-pill">
-            <span>${state.targetScore}</span>
-            <small>target</small>
-          </div>
+        <div class="game-stats">
+          <span><b>${state.deck.length}</b> left</span>
+          <span><b>${state.targetScore}</b> target</span>
         </div>
       </header>
     `;
@@ -301,13 +307,13 @@
     return html`
       <main class="game-screen">
         ${renderTopBar()}
-        ${renderScoreboard()}
         <section class="pass-panel">
           <p class="eyebrow">Pass device</p>
           <h2><span class="player-avatar big-avatar">${escapeText(playerAvatar(player))}</span>${escapeText(player?.name || "Next player")}</h2>
           <p>Hand the device to the next player. Tap Ready only when they are looking at the screen.</p>
           <button class="primary huge ready-button" data-action="begin-turn">Ready</button>
         </section>
+        ${renderScoreboard()}
         ${renderPublicHands()}
         ${renderUtilityBar()}
       </main>
@@ -318,11 +324,10 @@
     return html`
       <main class="game-screen">
         ${renderTopBar()}
-        ${renderScoreboard()}
         ${renderCurrentPlayerPanel()}
         <section class="action-dock">
           <button class="hit-button" data-action="hit">Hit</button>
-          <button class="stay-button" data-action="stay">Stay</button>
+          <button class="stay-button" data-action="stay" ${Core.canStay(state, currentPlayer()) ? "" : "disabled"}>Stay</button>
         </section>
         ${renderPublicHands()}
         ${renderUtilityBar()}
@@ -336,7 +341,7 @@
       .slice()
       .sort((a, b) => b.totalScore - a.totalScore)
       .map((player) => {
-        const isCurrent = player.id === state.currentPlayerId;
+        const isCurrent = player.id === actorId();
         return html`
           <div class="score-chip ${isCurrent ? "current" : ""}">
             <span><b class="score-avatar">${escapeText(playerAvatar(player))}</b>${escapeText(player.name)}</span>
@@ -350,57 +355,52 @@
 
   function renderCurrentPlayerPanel() {
     const player = currentPlayer();
-    if (!player) return "";
+    const count = Core.uniqueNumberCount(player);
+    const cards = [...player.numberCards, ...player.modifierCards];
     return html`
       <section class="player-stage">
-        <div class="status-row">
-          <span class="status ${player.status.toLowerCase()}">${player.status}</span>
-          <span>Round score <strong>${player.roundScore}</strong></span>
-          <span>Numbers <strong>${player.numberCards.length}/7</strong></span>
-          <span>Score cards <strong>${player.modifierCards.length}</strong></span>
-          ${player.hasSecondChance ? `<span class="second-chance">Second Chance</span>` : ""}
+        <div class="turn-score">
+          <span>Round <strong>${player.roundScore}</strong></span>
+          <span>Total <strong>${player.totalScore}</strong></span>
+          ${player.hasSecondChance ? '<span class="mini-badge">2nd chance</span>' : ""}
         </div>
-        <div class="event-box">${escapeText(displayText(state.lastEvent))}</div>
+        <div class="face-up">${renderInspectableCards(cards)}</div>
+        <div class="progress-row">
+          <div class="progress-track" aria-hidden="true">${Array.from({length: 7}, (_, i) =>
+            `<i class="${i < count ? "filled" : ""}"></i>`).join("")}</div>
+          <span>${count}/7 unique</span>
+        </div>
+        ${!Core.canStay(state, player) ? '<p class="must-hit">The Zero · You must hit until you lose it or reach Lucky 7.</p>' : ""}
       </section>
     `;
   }
 
+  function renderInspectableCards(cards) {
+    if (!cards.length) return renderCards([]);
+    return cards.map(card => `<button class="inspect-card" data-inspect="${escapeText(card.id)}"
+      aria-label="Enlarge ${escapeText(cardName(card))}">${renderCards([card])}</button>`).join("");
+  }
+
   function renderPublicHands() {
-    const rows = state.players
-      .slice()
-      .sort((a, b) => {
-        if (a.id === state.currentPlayerId) return -1;
-        if (b.id === state.currentPlayerId) return 1;
-        return state.players.indexOf(a) - state.players.indexOf(b);
-      })
-      .map((player) => {
-        const isCurrent = player.id === state.currentPlayerId;
-        return html`
-          <article class="public-hand ${isCurrent ? "current" : ""} ${player.status.toLowerCase()}">
-            <header>
-              <div>
-                <strong><span class="score-avatar">${escapeText(playerAvatar(player))}</span>${escapeText(player.name)}</strong>
-                <span>${player.status} / round ${player.roundScore}</span>
-              </div>
-              ${player.hasSecondChance ? `<span class="mini-badge">2nd</span>` : ""}
-            </header>
-            <div class="cards-section number-section">
-              <p class="section-label">Numbers ${player.numberCards.length}/7</p>
-              <div class="card-row compact">${renderCards(player.numberCards)}</div>
-            </div>
-            <div class="cards-section score-section">
-              <p class="section-label">Score cards</p>
-              <div class="card-row compact">${renderCards(player.modifierCards)}</div>
-            </div>
-          </article>
-        `;
-      })
-      .join("");
+    const others = state.phase === "turn";
+    const rows = state.players.filter(p => !others || p.id !== actorId()).map(player => {
+      const cards = [...player.numberCards, ...player.modifierCards];
+      return html`
+        <article class="table-player ${player.id === actorId() ? "acting" : ""}">
+          <div class="table-stats">
+            <strong>${escapeText(playerAvatar(player))} ${escapeText(player.name)}</strong>
+            <span>${player.status}${player.hasSecondChance ? " · 2nd" : ""}</span>
+            <b>${player.roundScore} <small>round</small> · ${player.totalScore} <small>total</small></b>
+          </div>
+          <div class="face-up compact">${renderInspectableCards(cards)}</div>
+        </article>
+      `;
+    }).join("");
     return html`
       <section class="hands-board">
         <div class="board-title">
-          <p class="eyebrow">Open table</p>
-          <h2>All Hands Are Public</h2>
+          <h2>${others ? "Other hands" : "Open table"}</h2>
+          <span>Tap cards to enlarge</span>
         </div>
         <div class="hands-grid">${rows}</div>
       </section>
@@ -412,12 +412,11 @@
     const player = reveal ? Core.getPlayer(state, reveal.playerId) : currentPlayer();
     const card = reveal?.card;
     const isBustReveal = player?.status === Core.PLAYER_STATUS.BUSTED;
-    const flipText = state.flipThree ? `${state.flipThree.kind === "flipFour" ? "Flip Four" : "Flip Three"} ${state.flipThree.drawn}/${state.flipThree.total || 3}` : `${player?.name || "Player"} drew`;
+    const flipText = state.flipThree ? `${player.name} · ${state.flipThree.kind === "flipFour" ? "Flip Four" : "Flip Three"} ${state.flipThree.drawn}/${state.flipThree.total || 3}` : `${player?.name || "Player"} drew`;
     const cardFace = renderDrawnCard(card);
     return html`
       <main class="game-screen ${isBustReveal ? "bust-screen" : ""}">
         ${renderTopBar()}
-        ${renderScoreboard()}
         <section class="reveal-panel ${isBustReveal ? "bust-reveal" : ""}">
           <p class="eyebrow">${escapeText(flipText)}</p>
           ${isBustReveal ? `<div class="bust-stamp" role="status">BUST</div>` : ""}
@@ -562,7 +561,7 @@
         return html`
           <button class="target-button" data-target-player="${player.id}">
             <strong><span class="score-avatar">${escapeText(playerAvatar(player))}</span>${escapeText(player.name)}</strong>
-            <span>${player.roundScore} round pts / ${player.status}</span>
+            <span>${player.roundScore} round · ${player.totalScore} total · ${player.status}</span>
           </button>
         `;
       })
@@ -570,9 +569,8 @@
     return html`
       <main class="game-screen">
         ${renderTopBar()}
-        ${renderScoreboard()}
         <section class="target-panel">
-          <p class="eyebrow">Choose target</p>
+          <p class="eyebrow">${escapeText(Core.getPlayer(state, actorId()).name)} · Choose target</p>
           <h2>${escapeText(displayText(pending?.message || "Select a player"))}</h2>
           <div class="target-grid">${buttons}</div>
         </section>
@@ -587,9 +585,8 @@
     return html`
       <main class="game-screen">
         ${renderTopBar()}
-        ${renderScoreboard()}
         <section class="target-panel card-picker-panel">
-          <p class="eyebrow">Choose card</p>
+          <p class="eyebrow">${escapeText(Core.getPlayer(state, actorId()).name)} · Choose card</p>
           <h2>${escapeText(displayText(pending?.message || "Select a card"))}</h2>
         </section>
         ${renderSelectableHands()}
@@ -604,8 +601,8 @@
     const rows = state.players
       .slice()
       .sort((a, b) => {
-        if (a.id === state.currentPlayerId) return -1;
-        if (b.id === state.currentPlayerId) return 1;
+        if (a.id === actorId()) return -1;
+        if (b.id === actorId()) return 1;
         return state.players.indexOf(a) - state.players.indexOf(b);
       })
       .map((player) => html`
@@ -613,11 +610,11 @@
           <header>
             <div>
               <strong><span class="score-avatar">${escapeText(playerAvatar(player))}</span>${escapeText(player.name)}</strong>
-              <span>${player.status} / round ${player.roundScore}</span>
+              <span>${player.status} · ${player.roundScore} round · ${player.totalScore} total</span>
             </div>
           </header>
           <div class="cards-section number-section">
-            <p class="section-label">Numbers ${player.numberCards.length}/7</p>
+            <p class="section-label">Unique numbers ${Core.uniqueNumberCount(player)}/7</p>
             <div class="card-row compact">${renderSelectableCards(player, "numberCards", legalKeys)}</div>
           </div>
           <div class="cards-section score-section">
@@ -737,50 +734,65 @@
 
   function renderTeacherPanel() {
     if (!state.teacherControls) return "";
-    const editor = scoreEditorOpen
-      ? html`
-          <div class="score-editor">
-            ${state.players
-              .map(
-                (player) => html`
-                  <label>
-                    <span>${escapeText(player.name)}</span>
-                    <input type="number" min="0" value="${player.totalScore}" data-score-player="${player.id}" />
-                  </label>
-                `
-              )
-              .join("")}
-          </div>
-        `
-      : "";
     return html`
-      <section class="teacher-panel">
+      <details class="teacher-panel">
+        <summary>Teacher controls</summary>
         <div class="teacher-actions">
+          <button class="secondary" data-action="toggle-score-editor">Edit Scores</button>
           <button class="secondary" data-action="teacher-end-round">End Round</button>
-          <button class="secondary" data-action="toggle-score-editor">${scoreEditorOpen ? "Close Scores" : "Edit Scores"}</button>
         </div>
-        ${editor}
-      </section>
+      </details>
     `;
   }
 
   function showModal(title, body) {
-    app.insertAdjacentHTML(
-      "beforeend",
-      html`
-        <div class="modal-backdrop" data-action="close-modal">
-          <section class="modal" role="dialog" aria-modal="true">
-            <h2>${escapeText(title)}</h2>
-            <div>${body}</div>
-            <button class="primary wide" data-action="close-modal">Close</button>
-          </section>
-        </div>
-      `
-    );
-    const backdrop = app.querySelector(".modal-backdrop");
-    backdrop?.addEventListener("click", (event) => {
-      if (event.target === backdrop || event.target.closest('[data-action="close-modal"]')) render();
+    const dialog = document.createElement("dialog");
+    dialog.className = "modal";
+    dialog.setAttribute("aria-labelledby", "modal-title");
+    dialog.innerHTML = html`
+      <h2 id="modal-title">${escapeText(title)}</h2>
+      <div>${body}</div>
+      <button class="secondary wide" data-action="close-modal">Close</button>
+    `;
+    app.append(dialog);
+    dialog.querySelector('[data-action="close-modal"]').onclick = () => dialog.close();
+    dialog.addEventListener("click", event => {
+      if (event.target !== dialog) return;
+      const rect = dialog.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right ||
+          event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
     });
+    dialog.addEventListener("close", () => dialog.remove(), {once: true});
+    dialog.showModal();
+    return dialog;
+  }
+
+  function chooseAvatar(button) {
+    const index = Number(button.dataset.chooseAvatar);
+    const choices = [...new Set([...avatarChoices, setup.avatars[index]])].map(avatar =>
+      `<button class="avatar-choice" aria-pressed="${avatar === setup.avatars[index]}">${avatar}</button>`).join("");
+    const dialog = showModal(`Player ${index+1} avatar`, `<div class="avatar-picker">${choices}</div>`);
+    dialog.querySelectorAll(".avatar-choice").forEach(choice => {
+      choice.onclick = () => {
+        setup.avatars[index] = choice.textContent;
+        button.textContent = choice.textContent;
+        dialog.close();
+      };
+    });
+  }
+
+  function editScores() {
+    const fields = state.players.map(player => html`
+      <label>${escapeText(player.name)}
+        <input type="number" required min="0" max="99999" value="${player.totalScore}" />
+      </label>`).join("");
+    const dialog = showModal("Edit total scores", `<form class="score-editor">${fields}<button class="primary">Save scores</button></form>`);
+    dialog.querySelector("form").onsubmit = event => {
+      event.preventDefault();
+      Core.setScores(state, Array.from(dialog.querySelectorAll("input"), input => input.valueAsNumber));
+      dialog.close();
+      render();
+    };
   }
 
   function currentPlayer() {
@@ -799,11 +811,15 @@
         setup.names[Number(event.target.dataset.nameIndex)] = event.target.value;
       });
     });
-    app.querySelectorAll("[data-avatar-index]").forEach((button) => {
-      button.addEventListener("click", () => {
-        setup.avatars[Number(button.dataset.avatarIndex)] = button.dataset.avatar;
-        render();
-      });
+    app.querySelectorAll("[data-choose-avatar]").forEach(button => {
+      button.onclick = () => chooseAvatar(button);
+    });
+    app.querySelectorAll("[data-inspect]").forEach(button => {
+      button.onclick = () => {
+        const card = state.players.flatMap(p => [...p.numberCards, ...p.modifierCards])
+          .find(card => card.id === button.dataset.inspect);
+        if (card) showModal(cardName(card), renderDrawnCard(card));
+      };
     });
     app.querySelectorAll("[data-target]").forEach((button) => {
       button.addEventListener("click", () => {
@@ -829,13 +845,8 @@
         render();
       });
     });
-    app.querySelectorAll("[data-score-player]").forEach((input) => {
-      input.addEventListener("change", (event) => {
-        Core.setPlayerScore(state, event.target.dataset.scorePlayer, event.target.value);
-        render();
-      });
-    });
   }
+
   function handleAction(event) {
     const action = event.currentTarget.dataset.action;
     if (event.type === "input" && action !== "custom-target") return;
@@ -877,7 +888,7 @@
       render();
     }
     if (action === "random-names") {
-      setup.names = ["Newton", "Gauss", "Ada", "Hypatia", "Noether", "Euler", "Turing", "Emmy"];
+      setup.names = Core.shuffle(["Newton", "Gauss", "Ada", "Hypatia", "Noether", "Euler", "Turing", "Emmy"]);
       setup.avatars = ["\u{1F9E0}", "\u{1F4D0}", "\u{1F916}", "\u{2B50}", "\u{1F525}", "\u{1F3B2}", "\u{1F4A1}", "\u{1F0CF}"];
       render();
     }
@@ -899,7 +910,6 @@
       const names = setup.names.slice(0, setup.count);
       state = Core.createGame(names, target, { teacherControls: setup.teacherControls, mode: setup.mode });
       applyAvatars(state, setup.avatars);
-      scoreEditorOpen = false;
       render();
     }
     if (action === "begin-turn") {
@@ -924,7 +934,6 @@
     }
     if (action === "next-round") {
       Core.startNextRound(state);
-      scoreEditorOpen = false;
       render();
     }
     if (action === "start-tiebreak") {
@@ -932,12 +941,12 @@
       render();
     }
     if (action === "teacher-end-round") {
+      if (!confirm("End this round and bank all current scores?")) return;
       Core.teacherEndRound(state);
       render();
     }
     if (action === "toggle-score-editor") {
-      scoreEditorOpen = !scoreEditorOpen;
-      render();
+      editScores();
     }
     if (action === "show-log") {
       showModal("Game Log", renderLogBody());
@@ -956,9 +965,7 @@
       applyAvatars(state, avatars);
       render();
     }
-    if (action === "close-modal") {
-      render();
-    }
+
   }
 
   function renderRulesBody() {
@@ -967,7 +974,8 @@
         ${state?.mode === "vengeance" ? html`
           <p>With Vengeance adds Special Numbers, negative Modifiers, and take-that Actions.</p>
           <p>Actions and Modifiers can target any player who has not busted, including players who stayed.</p>
-          <p>The Zero scores 0 unless you Flip 7. Unlucky 7 clears your other cards. Lucky 13 lets you hold one extra 13.</p>
+          <p>The Zero prevents Stay and scores 0 unless you reach Lucky 7. Unlucky 7 clears your other cards. Lucky 13 lets you hold one extra 13.</p>
+          <p>Steal takes a face-up card from another player. Swap exchanges two cards. Discard removes one. You need seven different numbers for +15.</p>
           <p>Just One More forces one card and a Stay. Flip Four draws up to four cards, then resolves queued Actions and Modifiers.</p>
         ` : html`
           <p>Hit draws one card. Stay banks your current round score.</p>

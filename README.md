@@ -47,3 +47,17 @@ npm.cmd test
 ```
 
 If PowerShell blocks `npm`, run the test file directly with Node.
+
+## v1.1 and v1.2
+
+- Card transfers settle both hands before scoring. Deferred cards return to the deck through the discard pile, and chained Just One More effects preserve every forced stay.
+- Custom targets accept whole numbers from 30 to 999. If browser storage is unavailable, keep the tab open to continue playing. The game warns when progress cannot be saved.
+- Tap an avatar in setup to change it. On your turn, see your cards and unique-number progress above Hit and Stay. Tap a displayed card to enlarge it. During an action, the header identifies the player making the choice or revealing a card.
+- Open Teacher controls during a turn to edit totals together or confirm ending a round. Undo reverses a batch of score changes in one step.
+
+### Development checks
+
+The browser game still runs directly from the static files. For tests use Node.js 22+.
+
+- Run `npm test` for the core rules and regressions.
+- For the browser tests run `npm ci`, `npx playwright install chromium`, then `npm run test:ui`. To use a local Chromium executable instead, set `CHROMIUM_PATH` to its path. The tests load the project files locally and block third-party requests.
