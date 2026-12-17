@@ -131,3 +131,118 @@ test("A storage failure does not block play or enable Stay with The Zero", async
   await click("continue-reveal");
   assert.match(await page.innerText("h1"), /Ben/);
 });
+
+test("Switch languages without changing the saved game or translating player names", async (t) => {
+  const { page, click } = await open(t, 10);
+  await page.fill('[data-name-index="0"]', "Freeze");
+  await page.click('[data-pref="chinese"]');
+  await click("go-mode");
+  assert.equal(await page.innerText("h1"), "遊戲模式");
+  await page.click('[data-mode="vengeance"]');
+  await click("go-target");
+  await click("start-game");
+  await click("begin-turn");
+  assert.equal(await page.innerText(".hit-button"), "抽牌");
+  const saved = () =>
+    page.evaluate(() => localStorage.getItem(window.Lucky7Core.STORAGE_KEY));
+  const before = await saved();
+  await click("show-log");
+  assert.match(await page.innerText("dialog"), /輪到 Freeze。/);
+  await click("close-modal");
+  await page.click('[data-pref="chinese"]');
+  assert.equal(await page.innerText(".hit-button"), "Hit");
+  assert.equal(await saved(), before);
+  await page.click('[data-pref="chinese"]');
+  await page.reload();
+  assert.equal(await page.getAttribute("html", "lang"), "zh-HK");
+  assert.match(await page.innerText("h1"), /Freeze/);
+  await page.click("summary");
+  page.once("dialog", (d) => d.accept());
+  await click("teacher-end-round");
+  assert.match(await page.innerText(".summary-panel"), /教師結束了本輪/);
+});
+
+test("Projector shows all eight hands, follows the actor and survives reload", async (t) => {
+  const { page, click } = await open(t, 10, 1366, 768);
+  await page.selectOption("select", "8");
+  await page.click('[data-pref="projector"]');
+  await click("go-mode");
+  await page.click('[data-mode="vengeance"]');
+  await click("go-target");
+  await click("start-game");
+  await click("begin-turn");
+  assert.equal(await page.locator("tbody tr").count(), 8);
+  assert.equal(await page.locator(".projected-card").count(), 8);
+  assert.match(await page.innerText("tr[aria-current]"), /Ada/);
+  const rect = await page.locator(".projected-table").boundingBox();
+  assert.ok(rect.y + rect.height <= 768);
+  await page.locator(".projected-card").first().click();
+  await click("close-modal");
+  await click("stay");
+  await page.reload();
+  assert.match(await page.innerText("tr[aria-current]"), /Ben/);
+  await page.click('[data-pref="projector"]');
+  assert.equal(await page.locator("table").count(), 0);
+  await click("begin-turn");
+  assert.match(await page.innerText("h1"), /Ben/);
+});
+
+test("Quick play skips Ready, pauses for dialogs and never plays the next turn", async (t) => {
+  const { page, click } = await open(t, 10);
+  await page.clock.install();
+  await page.selectOption("select", "8");
+  await click("go-mode");
+  await page.click('[data-mode="vengeance"]');
+  await click("go-target");
+  await click("start-game");
+  const toggle = () => page.click('[data-pref="quick"]');
+  await toggle();
+  await click("hit");
+  await click("show-rules");
+  await page.clock.fastForward(5000);
+  assert.equal(await page.locator(".reveal-panel").count(), 1);
+  await click("close-modal");
+  await page.waitForSelector("dialog", { state: "detached" });
+  await page.clock.fastForward(5000);
+  assert.match(await page.innerText("h1"), /Ben/);
+  await click("hit");
+  await toggle();
+  await page.clock.fastForward(5000);
+  assert.equal(await page.locator(".reveal-panel").count(), 1);
+  await click("continue-reveal");
+  assert.equal(await page.locator(".ready-button").count(), 1);
+});
+
+test("Quick projector waits for a target and restores a forced reveal in Chinese", async (t) => {
+  const { page, click } = await open(t, 14, 1280, 720);
+  await page.clock.install();
+  for (const key of ["chinese", "projector", "quick"])
+    await page.click(`[data-pref="${key}"]`);
+  await click("go-mode");
+  await page.click('[data-mode="vengeance"]');
+  await click("go-target");
+  await click("start-game");
+  await page.clock.fastForward(6000);
+  assert.match(await page.innerText(".target-panel"), /連翻四張/);
+  assert.match(await page.innerText("tr[aria-current]"), /Ben/);
+  await page.click('[data-target-player="p3"]');
+  await page.reload();
+  assert.match(await page.innerText("tr[aria-current]"), /Chloe/);
+  assert.match(await page.innerText(".reveal-panel"), /連翻四張 1\/4/);
+  await page.clock.fastForward(3000);
+  assert.match(await page.innerText(".reveal-panel"), /連翻四張 2\/4/);
+});
+
+test("Fullscreen is optional and exits when projection is disabled", async (t) => {
+  const { page } = await open(t, 5, 1280, 720);
+  await page.click('[data-pref="projector"]');
+  if (!(await page.evaluate(() => document.fullscreenEnabled))) {
+    assert.equal(await page.locator("[data-fullscreen]").count(), 0);
+    return;
+  }
+  await page.click("[data-fullscreen]");
+  await page.waitForFunction(() => Boolean(document.fullscreenElement));
+  await page.click('[data-pref="projector"]');
+  await page.waitForFunction(() => !document.fullscreenElement);
+  assert.equal(await page.locator("[data-fullscreen]").count(), 0);
+});

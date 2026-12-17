@@ -1996,3 +1996,148 @@ button:active::after {
 /* Headings receive programmatic focus after a screen change. */
 h1[tabindex="-1"], h2[tabindex="-1"] { outline: none; }
 .public-hand.selectable .card-pick .card { min-width: 48px; background-size: 100% 100%; }
+
+/* Classroom controls are independent of the current game and Undo history. */
+.play-options {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  padding: max(6px, env(safe-area-inset-top)) 10px 0;
+}
+.play-options button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 5px 14px;
+  color: var(--card-stock);
+  background: #10382f;
+  border: 1px solid #799c89;
+  border-radius: 20px;
+  box-shadow: none;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.play-options button[hidden] { display: none; }
+.play-options svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.play-options [aria-pressed="true"] { background: #ffe39e; color: #113b30; border-color: #ffe39e; }
+.play-options [aria-pressed="true"] svg { fill: var(--felt); }
+.play-options [data-fullscreen] { width: 40px; padding: 0; font-size: 22px; }
+.quick-hint { margin: 7px auto 0; padding: 0 10px; text-align: center; color: #fff2c6; font-weight: 800; font-size: 14px; }
+.app-shell > main { padding-top: 10px; min-height: calc(100svh - 46px); }
+.home-screen .hero { min-height: min(720px, calc(100svh - 90px)); }
+.auto-next::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 6px;
+  background: #ffe39e;
+  transform-origin: left;
+  animation: countdown var(--delay) linear forwards;
+}
+@keyframes countdown { to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .auto-next::before { display: none; } }
+:lang(zh) :is(.game-topbar h1,.setup-header h1,.hero h1,.board-title h2,.target-panel h2,.mode-choice,.target-choice strong,.action-card .card-value) { line-height: 1.22; }
+:lang(zh) .sample-card.action { font-size: clamp(20px, 5vw, 32px); }
+:lang(zh) .card-name { line-height: 1.15; }
+:lang(zh) .card-mode-icon { font-family: var(--font-game); }
+@media (max-width: 560px) {
+  .play-options { gap: 4px; padding-inline: 6px; }
+  .play-options button { padding-inline: 9px; gap: 4px; font-size: 14px; }
+  .play-options svg { width: 16px; height: 16px; }
+  .players-header { padding-block: 6px; }
+  .players-header .eyebrow { display: none; }
+  .players-header + .setup-panel .name-grid { gap: 5px; margin-bottom: 10px; }
+  .players-header + .setup-panel { padding: 8px; }
+  .setup-screen:has(.players-header) { gap: 8px; }
+}
+@media (max-width: 360px) {
+  .play-options button { font-size: 13px; padding-inline: 7px; }
+  .play-options [data-fullscreen] { width: 32px; }
+  .play-options svg { width: 14px; }
+}
+
+/* Projection keeps seats in turn order so the class can follow the active row. */
+.projector { width: min(100%, 1900px); }
+.projected-table {
+  background: #fff9e9;
+  border: 2px solid var(--strong-line);
+  border-radius: 12px;
+  overflow: hidden;
+  margin-top: 10px;
+  box-shadow: var(--shadow);
+}
+.projected-table table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.projected-table :is(td, th) { text-align: center; padding: 6px; overflow-wrap: anywhere; }
+.projected-table th:first-child { text-align: left; width: 28%; padding-left: 12px; }
+.projected-table th:nth-child(2) { text-align: left; }
+.projected-table th:nth-last-child(-n+2) { width: 15%; }
+.projected-table thead { background: #102f29; color: #ffedb7; font-size: clamp(13px, 1.45vw, 26px); }
+.projected-table tbody tr { border-top: 1px solid #d9c8a6; }
+.projected-table tr[aria-current] { background: #ffe19a; box-shadow: inset 6px 0 #b93829; }
+.projected-table tbody th { font-size: clamp(15px, 1.68vw, 32px); line-height: 1.2; }
+.projected-table small { display: block; color: #37534b; font-size: .72em; margin-top: 2px; }
+.projected-table td { font: 700 clamp(21px, 2.3vw, 46px)/1 var(--font-game); }
+.projected-table td:last-child { color: #a23622; }
+.projected-table p { padding: 7px 14px; border-top: 1px solid #d9c8a6; font-weight: 900; }
+.projected-hand { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.projected-card {
+  background: #fffef7;
+  box-shadow: 0 2px 0 #243e35;
+  min-height: 1.7em;
+  min-width: 1.45em;
+  padding: 3px;
+  font: 700 clamp(17px, 1.7vw, 32px)/1 var(--font-game);
+  border-radius: 5px;
+}
+.projected-card.score { color: #fff; background: #195a80; }
+.projector .summary-row, .projector .target-button { font-size: clamp(18px, 2vw, 32px); }
+.projector .summary-row span { font-size: .8em; }
+.projector .score-chip span { font-size: 18px; }
+@media (min-width: 900px) {
+  .projector .game-screen:has(.projected-table) {
+    grid-template-columns: minmax(0, 38fr) minmax(0, 62fr);
+    gap: 12px 18px;
+    align-items: start;
+  }
+  .projector .game-screen:has(.projected-table) > * { grid-column: 1; margin: 0; }
+  .projector .game-screen:has(.projected-table) > .projected-table {
+    grid-column: 2;
+    grid-row: 1 / span 6;
+  }
+  .projector .game-screen:has(.projected-table) { grid-template-rows: max-content max-content max-content max-content max-content 1fr; }
+  .projector .game-topbar h1 { font-size: clamp(32px, 3.2vw, 64px); }
+  .projector .game-stats, .projector .eyebrow, .projector .utility-bar button { font-size: clamp(14px, 1.2vw, 22px); }
+  .projector .game-stats b { font-size: 1.25em; }
+  .projector .turn-score strong { font-size: clamp(36px, 3vw, 64px); }
+  .projector :is(.turn-score, .progress-row, .reveal-message, .pass-panel p) { font-size: clamp(19px, 1.6vw, 32px); }
+  .projector .player-stage .card { font-size: clamp(34px, 3.3vw, 62px); min-width: 1.9em; min-height: 2.55em; }
+  .projector .target-panel h2 { font-size: clamp(24px, 2.1vw, 44px); }
+  .projector .target-button { font-size: clamp(17px, 1.4vw, 28px); }
+  .projector .target-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .projector .public-hand.selectable .card { min-width: 60px; font-size: 32px; min-height: 78px; }
+  .projector .public-hand.selectable strong { font-size: 24px; }
+}
+
+:lang(zh) .hero h1 { max-width: 100%; font-size: clamp(36px, 10.8vw, 88px); text-wrap: balance; }
+:lang(zh) .hero:not(.end-hero) h1 { word-break: keep-all; }
+:lang(zh) .sample-card::before, :lang(zh) .sample-card::after { content: "幸運 7"; }
+@media (max-width: 719px) and (max-height: 750px) {
+  .home-screen .hero { padding: 8px 0; gap: 12px; }
+  .hero .brand-mark { width: 50px; height: 60px; font-size: 36px; }
+  .hero .pill { font-size: 11px; }
+  .hero h1 { font-size: clamp(42px, 12vw, 62px); }
+  .hero .big { min-height: 46px; }
+  .hero-card-fan { min-height: 134px; }
+  .hero-card-fan .sample-card { width: 86px; height: 116px; }
+  .hero-card-fan .sample-card.bonus { left: 98px; }
+  .hero-card-fan .sample-card.action { left: 160px; }
+}
+@media (min-width: 900px) {
+  .projector .reveal-panel .drawn-card { width: clamp(145px, 28svh, 330px); padding: 20px 12px; }
+  .projector .reveal-panel .bust-stamp { min-width: 0; font-size: 40px; padding: 6px 24px; }
+  .projector .reveal-panel .reveal-message { font-size: clamp(17px, 1.4vw, 26px); }
+  .projector .projected-hand:has(:nth-child(7)) .projected-card { font-size: clamp(15px, 1.38vw, 28px); }
+  .projector .game-screen:has(.projected-table) { padding-bottom: 10px; }
+}

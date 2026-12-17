@@ -13,11 +13,96 @@
     "\u{2B50}",
     "\u{1F525}",
   ];
+  const PREFS_KEY = "lucky7-classroom-preferences";
+  const prefs = { chinese: false, projector: false, quick: false };
+  try {
+    const saved = JSON.parse(localStorage.getItem(PREFS_KEY));
+    for (const key of Object.keys(prefs)) prefs[key] = saved?.[key] === true;
+  } catch { /* Preferences are optional on shared or restricted devices. */ }
+
+  const t = text => prefs.chinese ? window.Lucky7Chinese.label(text) : text;
+  const playerLabel = index => `${t("Player")} ${index + 1}`;
+  let revealTimer;
+  function scheduleReveal() {
+    clearTimeout(revealTimer);
+    if (!prefs.quick || state?.phase !== "reveal" || document.hidden || app.querySelector("dialog[open]")) return;
+    const pending = state.pendingReveal;
+    const button = app.querySelector('[data-action="continue-reveal"]');
+    const delay = pending.nextPhase === "advanceTurn" && !app.querySelector(".bust-stamp") ? 1800 : 2800;
+    button.textContent = prefs.chinese ? "立即繼續" : "Continue now";
+    button.style.setProperty("--delay", delay + "ms");
+    button.classList.remove("auto-next");
+    void button.offsetWidth;
+    button.classList.add("auto-next");
+    revealTimer = setTimeout(() => {
+      if (state?.pendingReveal !== pending || !button.isConnected || document.hidden || app.querySelector("dialog[open]")) return;
+      Core.continueAfterReveal(state);
+      render();
+    }, delay);
+  }
+  document.addEventListener("visibilitychange", scheduleReveal);
+
+  function renderPreferences() {
+    const zh = prefs.chinese;
+    const quickHint = zh ? "略過交接，自動繼續揭牌，選擇仍需手動操作。" : "Skip Ready and advance reveals automatically. Choices stay manual.";
+    return html`
+      <nav class="play-options" aria-label="${zh ? "顯示與節奏" : "Display and pace"}">
+        <button data-pref="chinese" lang="${zh ? "en" : "zh-HK"}">${zh ? "English" : "繁體中文"}</button>
+        <button data-pref="projector" aria-pressed="${prefs.projector}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="13" rx="2"/><path d="M12 16v5m-5 0h10"/></svg>
+          ${zh ? "投影" : "Projector"}
+        </button>
+        <button data-pref="quick" aria-pressed="${prefs.quick}" title="${quickHint}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l9 7-9 7zm10 0 9 7-9 7z"/></svg>
+          ${zh ? "快速" : "Quick"}
+        </button>
+        ${prefs.projector && document.fullscreenEnabled ? '<button data-fullscreen></button>' : ""}
+      </nav>
+      ${prefs.quick && !state && ["home","target"].includes(view) ? `<p class="quick-hint">${quickHint}</p>` : ""}
+    `;
+  }
+
+  function syncFullscreen() {
+    const button = app.querySelector("[data-fullscreen]");
+    if (!button) return;
+    button.textContent = document.fullscreenElement ? "⤢" : "⛶";
+    const label = document.fullscreenElement ? (prefs.chinese ? "離開全螢幕" : "Exit fullscreen")
+      : (prefs.chinese ? "全螢幕" : "Fullscreen");
+    button.title = label;
+    button.setAttribute("aria-label", label);
+  }
+  document.addEventListener("fullscreenchange", syncFullscreen);
+
+  function bindPreferences() {
+    for (const button of app.querySelectorAll("[data-pref]")) {
+      const key = button.dataset.pref;
+      button.onclick = () => {
+        prefs[key] = !prefs[key];
+        try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* Keep in memory. */ }
+        if (!prefs.projector && document.fullscreenElement === document.documentElement) {
+          document.exitFullscreen().catch(() => {});
+        }
+        render();
+        app.querySelector(`[data-pref="${key}"]`).focus({ preventScroll: true });
+      };
+    }
+    const fullscreen = app.querySelector("[data-fullscreen]");
+    if (fullscreen) {
+      syncFullscreen();
+      fullscreen.onclick = async () => {
+        try {
+          if (document.fullscreenElement) await document.exitFullscreen();
+          else await document.documentElement.requestFullscreen();
+        } catch { fullscreen.hidden = true; }
+      };
+    }
+  }
+
   let storageNotice = "";
   let state = loadState();
   let setup = {
     count: 4,
-    names: ["Ada", "Ben", "Chloe", "Derek", "Player 5", "Player 6", "Player 7", "Player 8"],
+    names: ["Ada", "Ben", "Chloe", "Derek", null, null, null, null],
     avatars: avatarChoices.slice(),
     target: 200,
     customTarget: 150,
@@ -73,13 +158,21 @@
   }
 
   function render() {
+    clearTimeout(revealTimer);
+    document.documentElement.lang = prefs.chinese ? "zh-HK" : "en";
+    document.title = t("Lucky 7 Classroom");
+    app.classList.toggle("projector", prefs.projector);
     if (state) {
+      if (prefs.quick && state.phase === "pass") Core.beginTurn(state);
       view = state.phase;
       saveState();
     }
+    app.dataset.phase = view;
     const content = state ? renderGameView() : renderSetupView();
-    app.innerHTML = (storageNotice ? `<p class="storage-notice" role="alert">${escapeText(storageNotice)}</p>` : "") + content;
+    app.innerHTML = renderPreferences() + (storageNotice ? `<p class="storage-notice" role="alert">${escapeText(t(storageNotice))}</p>` : "") + content;
     bindEvents();
+    bindPreferences();
+    scheduleReveal();
     const screen = state ? [view, state.round, actorId(), state.pendingReveal?.card?.id,
       state.pendingTarget?.card?.id, state.pendingCardPick?.card?.id].join("/") : view;
     if (screen !== lastScreen) {
@@ -111,20 +204,20 @@
         <section class="hero">
           <div class="brand-row">
             <span class="brand-mark">7</span>
-            <span class="pill">3–8 players · One device</span>
+            <span class="pill">${t("3–8 players · One device")}</span>
           </div>
-          <h1>Lucky 7 Classroom</h1>
-          <p>Draw a card or bank your points. Collect seven different numbers for a +15 bonus!</p>
+          <h1>${t("Lucky 7 Classroom")}</h1>
+          <p>${t("Draw a card or bank your points. Collect seven different numbers for a +15 bonus!")}</p>
           <div class="hero-card-fan" aria-hidden="true">
             <span class="sample-card number">7</span>
             <span class="sample-card bonus">+10</span>
-            <span class="sample-card action">Freeze</span>
+            <span class="sample-card action">${t("Freeze")}</span>
           </div>
           <div class="hero-actions">
-            <button class="primary big" data-action="go-setup">Start</button>
-            <button class="secondary big" data-action="continue" ${state || loadState() ? "" : "disabled"}>Continue Last Game</button>
+            <button class="primary big" data-action="go-setup">${t("Start")}</button>
+            <button class="secondary big" data-action="continue" ${state || loadState() ? "" : "disabled"}>${t("Continue Last Game")}</button>
           </div>
-          <button class="text-button" data-action="rules">Rules Summary</button>
+          <button class="text-button" data-action="rules">${t("Rules Summary")}</button>
         </section>
       </main>
     `;
@@ -136,11 +229,11 @@
       return html`
         <div class="player-name-card">
           <button class="avatar-trigger" data-choose-avatar="${index}" aria-haspopup="dialog"
-            aria-label="Change avatar for player ${index+1}">${escapeText(selectedAvatar)}</button>
+            aria-label="${prefs.chinese ? "更換頭像" : "Change avatar for player"} ${index+1}">${escapeText(selectedAvatar)}</button>
           <label class="player-name">
             <span>${index+1}</span>
-            <input data-name-index="${index}" aria-label="Player ${index+1}" maxlength="24"
-              placeholder="Player ${index+1}" value="${escapeText(setup.names[index])}" />
+            <input data-name-index="${index}" aria-label="${playerLabel(index)}" maxlength="24"
+              placeholder="${playerLabel(index)}" value="${escapeText(setup.names[index] ?? playerLabel(index))}" />
           </label>
         </div>
       `;
@@ -148,22 +241,22 @@
     return html`
       <main class="setup-screen">
         <header class="screen-header setup-header players-header">
-          <button class="icon-button" data-action="home" aria-label="Back">Back</button>
+          <button class="icon-button" data-action="home" aria-label="${t("Back")}">${t("Back")}</button>
           <div>
-            <p class="eyebrow">Setup</p>
-            <h1>Players</h1>
+            <p class="eyebrow">${t("Setup")}</p>
+            <h1>${t("Players")}</h1>
           </div>
-          <select aria-label="Number of players" data-action="player-count">
+          <select aria-label="${t("Number of players")}" data-action="player-count">
               ${[3, 4, 5, 6, 7, 8].map((count) => `<option value="${count}" ${setup.count === count ? "selected" : ""}>${count}</option>`).join("")}
           </select>
         </header>
         <section class="panel setup-panel">
           <div class="name-grid">${rows}</div>
           <div class="button-row">
-            <button class="secondary" data-action="random-names">Random Names</button>
-            <button class="secondary" data-action="reset-names">Reset Names</button>
+            <button class="secondary" data-action="random-names">${t("Random Names")}</button>
+            <button class="secondary" data-action="reset-names">${t("Reset Names")}</button>
           </div>
-          <button class="primary wide" data-action="go-mode">Next</button>
+          <button class="primary wide" data-action="go-mode">${t("Next")}</button>
         </section>
       </main>
     `;
@@ -179,8 +272,8 @@
         return html`
           <button class="choice mode-choice ${selected ? "selected" : ""}" aria-pressed="${selected}" data-mode="${option.value}">
             <span class="choice-icon card-mode-icon">${escapeText(option.icon)}</span>
-            <strong>${escapeText(option.label)}</strong>
-            <small>${escapeText(option.meta)}</small>
+            <strong>${escapeText(t(option.label))}</strong>
+            <small>${escapeText(t(option.meta))}</small>
           </button>
         `;
       })
@@ -188,15 +281,15 @@
     return html`
       <main class="setup-screen">
         <header class="screen-header setup-header">
-          <button class="icon-button" data-action="go-setup" aria-label="Back">Back</button>
+          <button class="icon-button" data-action="go-setup" aria-label="${t("Back")}">${t("Back")}</button>
           <div>
-            <p class="eyebrow">Setup</p>
-            <h1>Game Mode</h1>
+            <p class="eyebrow">${t("Setup")}</p>
+            <h1>${t("Game Mode")}</h1>
           </div>
         </header>
         <section class="panel setup-panel">
           <div class="choice-grid mode-choice-grid">${modeOptions}</div>
-          <button class="primary wide" data-action="go-target">Next</button>
+          <button class="primary wide" data-action="go-target">${t("Next")}</button>
         </section>
       </main>
     `;
@@ -213,8 +306,8 @@
         return html`
           <button class="choice target-choice ${selected ? "selected" : ""}" aria-pressed="${selected}" data-target="${option.value}">
             <span class="choice-icon">${escapeText(option.icon)}</span>
-            <strong>${escapeText(option.label)}</strong>
-            <small>${escapeText(option.meta)}</small>
+            <strong>${escapeText(t(option.label))}</strong>
+            <small>${escapeText(t(option.meta))}</small>
           </button>
         `;
       })
@@ -222,23 +315,23 @@
     return html`
       <main class="setup-screen">
         <header class="screen-header setup-header">
-          <button class="icon-button" data-action="go-mode" aria-label="Back">Back</button>
+          <button class="icon-button" data-action="go-mode" aria-label="${t("Back")}">${t("Back")}</button>
           <div>
-            <p class="eyebrow">Setup</p>
-            <h1>Target Score</h1>
+            <p class="eyebrow">${t("Setup")}</p>
+            <h1>${t("Target Score")}</h1>
           </div>
         </header>
         <section class="panel setup-panel">
           <div class="choice-grid target-choice-grid">${targetOptions}</div>
           <label class="field ${setup.target === "custom" ? "" : "muted"}">
-            <span>Custom target</span>
+            <span>${t("Custom target")}</span>
             <input type="number" required step="1" min="30" max="999" data-action="custom-target" value="${setup.customTarget}" ${setup.target === "custom" ? "" : "disabled"} />
           </label>
           <label class="toggle">
             <input type="checkbox" data-action="teacher-controls" ${setup.teacherControls ? "checked" : ""} />
-            <span>Teacher controls</span>
+            <span>${t("Teacher controls")}</span>
           </label>
-          <button class="primary wide" data-action="start-game">Start Game</button>
+          <button class="primary wide" data-action="start-game">${t("Start Game")}</button>
         </section>
       </main>
     `;
@@ -247,20 +340,20 @@
     return html`
       <main class="setup-screen">
         <header class="screen-header">
-          <button class="icon-button" data-action="home" aria-label="Back">Back</button>
+          <button class="icon-button" data-action="home" aria-label="${t("Back")}">${t("Back")}</button>
           <div>
-            <p class="eyebrow">Quick rules</p>
-            <h1>How It Works</h1>
+            <p class="eyebrow">${t("Quick rules")}</p>
+            <h1>${t("How It Works")}</h1>
           </div>
         </header>
         <section class="panel rules-list">
-          <p>Hit to draw. Stay to bank your round score. Duplicate number = bust, unless Second Chance saves you.</p>
-          <p>Number cards score their value. x2 doubles number total first, then + cards add after.</p>
-          <p>Freeze banks a target's score and removes them from the round. Flip Three forces a target to take up to three cards.</p>
-          <p>Seven different numbers end the round immediately and give that player +15.</p>
-          <h2>With Vengeance</h2>
-          <p>Special numbers, negative modifiers, Steal, Swap and Discard replace the Classic extras. Even players who stayed can be targeted.</p>
-          <button class="primary wide" data-action="go-setup">Start Setup</button>
+          <p>${t("Hit to draw. Stay to bank your round score. Duplicate number = bust, unless Second Chance saves you.")}</p>
+          <p>${t("Number cards score their value. x2 doubles number total first, then + cards add after.")}</p>
+          <p>${t("Freeze banks a target's score and removes them from the round. Flip Three forces a target to take up to three cards.")}</p>
+          <p>${t("Seven different numbers end the round immediately and give that player +15.")}</p>
+          <h2>${t("With Vengeance")}</h2>
+          <p>${t("Special numbers, negative modifiers, Steal, Swap and Discard replace the Classic extras. Even players who stayed can be targeted.")}</p>
+          <button class="primary wide" data-action="go-setup">${t("Start Setup")}</button>
         </section>
       </main>
     `;
@@ -291,12 +384,12 @@
     return html`
       <header class="game-topbar">
         <div>
-          <p class="eyebrow">Round ${state.round} · ${escapeText(modeLabel())}</p>
+          <p class="eyebrow">${prefs.chinese ? `第 ${state.round} 輪` : `Round ${state.round}`} · ${escapeText(t(modeLabel()))}</p>
           <h1><span class="player-avatar">${escapeText(playerAvatar(actor))}</span>${escapeText(actor?.name)}</h1>
         </div>
         <div class="game-stats">
-          <span><b>${state.deck.length}</b> left</span>
-          <span><b>${state.targetScore}</b> target</span>
+          <span><b>${state.deck.length}</b> ${t("left")}</span>
+          <span><b>${state.targetScore}</b> ${t("target")}</span>
         </div>
       </header>
     `;
@@ -308,12 +401,12 @@
       <main class="game-screen">
         ${renderTopBar()}
         <section class="pass-panel">
-          <p class="eyebrow">Pass device</p>
+          <p class="eyebrow">${t("Pass device")}</p>
           <h2><span class="player-avatar big-avatar">${escapeText(playerAvatar(player))}</span>${escapeText(player?.name || "Next player")}</h2>
-          <p>Hand the device to the next player. Tap Ready only when they are looking at the screen.</p>
-          <button class="primary huge ready-button" data-action="begin-turn">Ready</button>
+          <p>${t("Hand the device to the next player. Tap Ready only when they are looking at the screen.")}</p>
+          <button class="primary huge ready-button" data-action="begin-turn">${t("Ready")}</button>
         </section>
-        ${renderScoreboard()}
+        ${prefs.projector ? "" : renderScoreboard()}
         ${renderPublicHands()}
         ${renderUtilityBar()}
       </main>
@@ -326,8 +419,8 @@
         ${renderTopBar()}
         ${renderCurrentPlayerPanel()}
         <section class="action-dock">
-          <button class="hit-button" data-action="hit">Hit</button>
-          <button class="stay-button" data-action="stay" ${Core.canStay(state, currentPlayer()) ? "" : "disabled"}>Stay</button>
+          <button class="hit-button" data-action="hit">${t("Hit")}</button>
+          <button class="stay-button" data-action="stay" ${Core.canStay(state, currentPlayer()) ? "" : "disabled"}>${t("Stay")}</button>
         </section>
         ${renderPublicHands()}
         ${renderUtilityBar()}
@@ -360,17 +453,17 @@
     return html`
       <section class="player-stage">
         <div class="turn-score">
-          <span>Round <strong>${player.roundScore}</strong></span>
-          <span>Total <strong>${player.totalScore}</strong></span>
-          ${player.hasSecondChance ? '<span class="mini-badge">2nd chance</span>' : ""}
+          <span>${t("Round")} <strong>${player.roundScore}</strong></span>
+          <span>${t("Total")} <strong>${player.totalScore}</strong></span>
+          ${player.hasSecondChance ? `<span class="mini-badge">${t("2nd chance")}</span>` : ""}
         </div>
         <div class="face-up">${renderInspectableCards(cards)}</div>
         <div class="progress-row">
           <div class="progress-track" aria-hidden="true">${Array.from({length: 7}, (_, i) =>
             `<i class="${i < count ? "filled" : ""}"></i>`).join("")}</div>
-          <span>${count}/7 unique</span>
+          <span>${count}/7 ${prefs.chinese ? "不同數字" : "unique"}</span>
         </div>
-        ${!Core.canStay(state, player) ? '<p class="must-hit">The Zero · You must hit until you lose it or reach Lucky 7.</p>' : ""}
+        ${!Core.canStay(state, player) ? `<p class="must-hit">${t("The Zero · You must hit until you lose it or reach Lucky 7.")}</p>` : ""}
       </section>
     `;
   }
@@ -378,10 +471,43 @@
   function renderInspectableCards(cards) {
     if (!cards.length) return renderCards([]);
     return cards.map(card => `<button class="inspect-card" data-inspect="${escapeText(card.id)}"
-      aria-label="Enlarge ${escapeText(cardName(card))}">${renderCards([card])}</button>`).join("");
+      aria-label="${prefs.chinese ? "放大" : "Enlarge"} ${escapeText(cardName(card))}">${renderCards([card])}</button>`).join("");
+  }
+
+  function renderProjectedTable() {
+    const rows = state.players.map(player => {
+      const cards = [...player.numberCards, ...player.modifierCards];
+      const hand = cards.map(card => {
+        const special = ["lucky13", "unlucky7", "zero"].includes(card.type);
+        const value = (special ? "★" : "") + t(cardLabel(card));
+        return `<button class="projected-card ${player.modifierCards.includes(card) ? "score" : ""}"
+          data-inspect="${escapeText(card.id)}" aria-label="${escapeText(cardName(card))}">${escapeText(value)}</button>`;
+      }).join("");
+      return html`
+        <tr ${player.id === actorId() ? 'aria-current="true"' : ""}>
+          <th scope="row">${escapeText(playerAvatar(player))} ${escapeText(player.name)}
+            <small>${t(player.status)}${player.hasSecondChance ? " · " + t("2nd chance") : ""}</small>
+          </th>
+          <td><div class="projected-hand">${hand || "—"}</div></td>
+          <td>${player.roundScore}</td>
+          <td>${player.totalScore}</td>
+        </tr>
+      `;
+    }).join("");
+    return html`
+      <section class="projected-table">
+        <table aria-label="${t("Open table")}">
+          <thead><tr><th>${t("Players")}</th><th>${prefs.chinese ? "手牌" : "Cards"}</th>
+            <th>${t("Round")}</th><th>${t("Total")}</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+        ${state.mode === "vengeance" ? `<p>★ ${prefs.chinese ? "特殊數字" : "Special number"}</p>` : ""}
+      </section>
+    `;
   }
 
   function renderPublicHands() {
+    if (prefs.projector) return renderProjectedTable();
     const others = state.phase === "turn";
     const rows = state.players.filter(p => !others || p.id !== actorId()).map(player => {
       const cards = [...player.numberCards, ...player.modifierCards];
@@ -389,8 +515,8 @@
         <article class="table-player ${player.id === actorId() ? "acting" : ""}">
           <div class="table-stats">
             <strong>${escapeText(playerAvatar(player))} ${escapeText(player.name)}</strong>
-            <span>${player.status}${player.hasSecondChance ? " · 2nd" : ""}</span>
-            <b>${player.roundScore} <small>round</small> · ${player.totalScore} <small>total</small></b>
+            <span>${t(player.status)}${player.hasSecondChance ? (prefs.chinese ? " · 保護" : " · 2nd") : ""}</span>
+            <b>${t("Round")} ${player.roundScore} · ${t("Total")} ${player.totalScore}</b>
           </div>
           <div class="face-up compact">${renderInspectableCards(cards)}</div>
         </article>
@@ -399,8 +525,8 @@
     return html`
       <section class="hands-board">
         <div class="board-title">
-          <h2>${others ? "Other hands" : "Open table"}</h2>
-          <span>Tap cards to enlarge</span>
+          <h2>${t(others ? "Other hands" : "Open table")}</h2>
+          <span>${t("Tap cards to enlarge")}</span>
         </div>
         <div class="hands-grid">${rows}</div>
       </section>
@@ -412,17 +538,17 @@
     const player = reveal ? Core.getPlayer(state, reveal.playerId) : currentPlayer();
     const card = reveal?.card;
     const isBustReveal = player?.status === Core.PLAYER_STATUS.BUSTED;
-    const flipText = state.flipThree ? `${player.name} · ${state.flipThree.kind === "flipFour" ? "Flip Four" : "Flip Three"} ${state.flipThree.drawn}/${state.flipThree.total || 3}` : `${player?.name || "Player"} drew`;
+    const flipText = state.flipThree ? `${player.name} · ${t(state.flipThree.kind === "flipFour" ? "Flip Four" : "Flip Three")} ${state.flipThree.drawn}/${state.flipThree.total || 3}` : `${player?.name || t("Player")} ${prefs.chinese ? "抽到" : "drew"}`;
     const cardFace = renderDrawnCard(card);
     return html`
       <main class="game-screen ${isBustReveal ? "bust-screen" : ""}">
         ${renderTopBar()}
         <section class="reveal-panel ${isBustReveal ? "bust-reveal" : ""}">
           <p class="eyebrow">${escapeText(flipText)}</p>
-          ${isBustReveal ? `<div class="bust-stamp" role="status">BUST</div>` : ""}
+          ${isBustReveal ? `<div class="bust-stamp" role="status">${t("BUST")}</div>` : ""}
           ${cardFace}
           <p class="reveal-message">${escapeText(displayText(reveal?.message || state.lastEvent))}</p>
-          <button class="primary huge" data-action="continue-reveal">Continue</button>
+          <button class="primary huge" data-action="continue-reveal">${t("Continue")}</button>
         </section>
         ${renderPublicHands()}
         ${renderUtilityBar()}
@@ -432,13 +558,13 @@
 
   function renderDrawnCard(card) {
     const type = card?.type || "";
-    const label = cardLabel(card);
+    const label = t(cardLabel(card));
     const isAction = ["freeze", "secondChance", "flipThree", "justOneMore", "swap", "steal", "discard", "flipFour"].includes(type);
     const isVengeanceModifier = ["minus2", "minus4", "minus6", "minus8", "minus10", "divide2"].includes(type);
     if (!isAction && !isVengeanceModifier) {
       return html`
         <div class="drawn-card ${cardClass(card)}">
-          <span class="card-corner">${escapeText(cardCorner(card))}</span>
+          <span class="card-corner">${escapeText(t(cardCorner(card)))}</span>
           <strong class="card-value">${escapeText(label)}</strong>
           <span class="card-name">${escapeText(cardName(card))}</span>
         </div>
@@ -447,7 +573,7 @@
     const code = actionCode(card);
     return html`
       <div class="drawn-card action-card ${cardClass(card)}">
-        <span class="action-code">${escapeText(code)}</span>
+        <span class="action-code">${escapeText(t(code))}</span>
         <strong class="card-value">${escapeText(label)}</strong>
         <span class="card-name">${escapeText(cardName(card))}</span>
       </div>
@@ -484,7 +610,7 @@
   }
 
   function displayText(text) {
-    return String(text || "").replace(/\/2/g, "÷2");
+    return prefs.chinese ? window.Lucky7Chinese.message(text) : text;
   }
 
   function cardLabel(card) {
@@ -494,13 +620,13 @@
   }
 
   function renderCards(cards) {
-    if (!cards.length) return `<span class="empty-cards">No cards yet</span>`;
+    if (!cards.length) return `<span class="empty-cards">${t("No cards yet")}</span>`;
     return cards
       .map(
         (card) => html`
           <span class="card ${cardClass(card)}">
-            <span class="card-corner">${escapeText(cardCorner(card))}</span>
-            <strong class="card-value">${escapeText(cardLabel(card))}</strong>
+            <span class="card-corner">${escapeText(t(cardCorner(card)))}</span>
+            <strong class="card-value">${escapeText(t(cardLabel(card)))}</strong>
             <span class="card-name">${escapeText(cardName(card))}</span>
           </span>
         `
@@ -516,7 +642,7 @@
 
   function cardCorner(card) {
     if (!card) return "";
-    if (card.type === "number") return `No. ${card.value}`;
+    if (card.type === "number") return `${prefs.chinese ? "數字" : "No."} ${card.value}`;
     if (card.type === "zero") return "Special";
     if (card.type === "unlucky7") return "Special";
     if (card.type === "lucky13") return "Special";
@@ -531,6 +657,16 @@
   }
 
   function cardName(card) {
+    if (prefs.chinese) {
+      if (card.type === "number") return ["零","一","二","三","四","五","六","七","八","九","十","十一","十二","十三"][card.value];
+      if (card.type === "plus") return `加 ${card.value} 分`;
+      if (card.type.startsWith("minus")) return `減 ${card.value} 分`;
+      if (["freeze","flipThree","secondChance","justOneMore","flipFour","swap","steal","discard"].includes(card.type)) return t(card.label);
+    }
+    return t(englishCardName(card));
+  }
+
+  function englishCardName(card) {
     if (!card) return "";
     if (card.type === "number") {
       const names = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen"];
@@ -561,7 +697,7 @@
         return html`
           <button class="target-button" data-target-player="${player.id}">
             <strong><span class="score-avatar">${escapeText(playerAvatar(player))}</span>${escapeText(player.name)}</strong>
-            <span>${player.roundScore} round · ${player.totalScore} total · ${player.status}</span>
+            <span>${t("Round")} ${player.roundScore} · ${t("Total")} ${player.totalScore} · ${t(player.status)}</span>
           </button>
         `;
       })
@@ -570,7 +706,7 @@
       <main class="game-screen">
         ${renderTopBar()}
         <section class="target-panel">
-          <p class="eyebrow">${escapeText(Core.getPlayer(state, actorId()).name)} · Choose target</p>
+          <p class="eyebrow">${escapeText(Core.getPlayer(state, actorId()).name)} · ${t("Choose target")}</p>
           <h2>${escapeText(displayText(pending?.message || "Select a player"))}</h2>
           <div class="target-grid">${buttons}</div>
         </section>
@@ -586,7 +722,7 @@
       <main class="game-screen">
         ${renderTopBar()}
         <section class="target-panel card-picker-panel">
-          <p class="eyebrow">${escapeText(Core.getPlayer(state, actorId()).name)} · Choose card</p>
+          <p class="eyebrow">${escapeText(Core.getPlayer(state, actorId()).name)} · ${t("Choose card")}</p>
           <h2>${escapeText(displayText(pending?.message || "Select a card"))}</h2>
         </section>
         ${renderSelectableHands()}
@@ -610,15 +746,15 @@
           <header>
             <div>
               <strong><span class="score-avatar">${escapeText(playerAvatar(player))}</span>${escapeText(player.name)}</strong>
-              <span>${player.status} · ${player.roundScore} round · ${player.totalScore} total</span>
+              <span>${t(player.status)} · ${t("Round")} ${player.roundScore} · ${t("Total")} ${player.totalScore}</span>
             </div>
           </header>
           <div class="cards-section number-section">
-            <p class="section-label">Unique numbers ${Core.uniqueNumberCount(player)}/7</p>
+            <p class="section-label">${t("Unique numbers")} ${Core.uniqueNumberCount(player)}/7</p>
             <div class="card-row compact">${renderSelectableCards(player, "numberCards", legalKeys)}</div>
           </div>
           <div class="cards-section score-section">
-            <p class="section-label">Score cards</p>
+            <p class="section-label">${t("Score cards")}</p>
             <div class="card-row compact">${renderSelectableCards(player, "modifierCards", legalKeys)}</div>
           </div>
         </article>
@@ -627,8 +763,8 @@
     return html`
       <section class="hands-board">
         <div class="board-title">
-          <p class="eyebrow">Open table</p>
-          <h2>Pick A Face-Up Card</h2>
+          <p class="eyebrow">${t("Open table")}</p>
+          <h2>${t("Pick A Face-Up Card")}</h2>
         </div>
         <div class="hands-grid">${rows}</div>
       </section>
@@ -637,7 +773,7 @@
 
   function renderSelectableCards(player, zone, legalKeys) {
     const cards = player[zone] || [];
-    if (!cards.length) return `<span class="empty-cards">No cards yet</span>`;
+    if (!cards.length) return `<span class="empty-cards">${t("No cards yet")}</span>`;
     return cards
       .map((card) => {
         const key = `${player.id}:${zone}:${card.id}`;
@@ -656,14 +792,14 @@
       <main class="game-screen">
         <header class="screen-header">
           <div>
-            <p class="eyebrow">Round ${state.round} complete</p>
-            <h1>Round Summary</h1>
+            <p class="eyebrow">${prefs.chinese ? `第 ${state.round} 輪結束` : `Round ${state.round} complete`}</p>
+            <h1>${t("Round Summary")}</h1>
           </div>
         </header>
         <section class="summary-panel">
-          <p>${escapeText(state.roundEndedBy || "Round ended.")}</p>
+          <p>${escapeText(displayText(state.roundEndedBy || "Round ended."))}</p>
           <div class="summary-list">${rows}</div>
-          <button class="primary wide" data-action="next-round">Next Round</button>
+          <button class="primary wide" data-action="next-round">${t("Next Round")}</button>
         </section>
         ${renderUtilityBar()}
       </main>
@@ -676,7 +812,7 @@
       <div class="summary-row">
         <div>
           <strong><span class="score-avatar">${escapeText(playerAvatar(player))}</span>${escapeText(player.name)}</strong>
-          <span>${escapeText(note)}</span>
+          <span>${escapeText(displayText(note))}</span>
         </div>
         <div class="summary-score">
           <span>+${player.lastRoundScore}</span>
@@ -691,10 +827,10 @@
     return html`
       <main class="game-screen">
         <section class="pass-panel">
-          <p class="eyebrow">Tiebreak needed</p>
+          <p class="eyebrow">${t("Tiebreak needed")}</p>
           <h2>${escapeText(names)}</h2>
-          <p>The leaders are tied. Play one sudden-death round with only these players.</p>
-          <button class="primary huge" data-action="start-tiebreak">Start Tiebreak</button>
+          <p>${t("The leaders are tied. Play one sudden-death round with only these players.")}</p>
+          <button class="primary huge" data-action="start-tiebreak">${t("Start Tiebreak")}</button>
         </section>
         ${renderUtilityBar()}
       </main>
@@ -707,15 +843,15 @@
     return html`
       <main class="home-screen">
         <section class="hero end-hero">
-          <p class="eyebrow">Game over</p>
-          <h1>${escapeText(winnerText)} wins</h1>
-          <p>${escapeText(state.gameOverReason)}</p>
+          <p class="eyebrow">${t("Game over")}</p>
+          <h1>${escapeText(winnerText)} ${prefs.chinese ? "勝出" : "wins"}</h1>
+          <p>${escapeText(displayText(state.gameOverReason))}</p>
           ${renderScoreboard()}
           <div class="hero-actions">
-            <button class="primary big" data-action="same-players">Same Players Again</button>
-            <button class="secondary big" data-action="new-game">New Game</button>
+            <button class="primary big" data-action="same-players">${t("Same Players Again")}</button>
+            <button class="secondary big" data-action="new-game">${t("New Game")}</button>
           </div>
-          <button class="text-button" data-action="show-log">View Game Log</button>
+          <button class="text-button" data-action="show-log">${t("View Game Log")}</button>
         </section>
       </main>
     `;
@@ -724,10 +860,10 @@
   function renderUtilityBar() {
     return html`
       <nav class="utility-bar">
-        <button data-action="undo" ${state?.undoState ? "" : "disabled"}>Undo</button>
-        <button data-action="show-log">Log</button>
-        <button data-action="show-rules">Rules</button>
-        <button data-action="new-game">New Game</button>
+        <button data-action="undo" ${state?.undoState ? "" : "disabled"}>${t("Undo")}</button>
+        <button data-action="show-log">${t("Log")}</button>
+        <button data-action="show-rules">${t("Rules")}</button>
+        <button data-action="new-game">${t("New Game")}</button>
       </nav>
     `;
   }
@@ -736,10 +872,10 @@
     if (!state.teacherControls) return "";
     return html`
       <details class="teacher-panel">
-        <summary>Teacher controls</summary>
+        <summary>${t("Teacher controls")}</summary>
         <div class="teacher-actions">
-          <button class="secondary" data-action="toggle-score-editor">Edit Scores</button>
-          <button class="secondary" data-action="teacher-end-round">End Round</button>
+          <button class="secondary" data-action="toggle-score-editor">${t("Edit Scores")}</button>
+          <button class="secondary" data-action="teacher-end-round">${t("End Round")}</button>
         </div>
       </details>
     `;
@@ -750,9 +886,9 @@
     dialog.className = "modal";
     dialog.setAttribute("aria-labelledby", "modal-title");
     dialog.innerHTML = html`
-      <h2 id="modal-title">${escapeText(title)}</h2>
+      <h2 id="modal-title">${escapeText(t(title))}</h2>
       <div>${body}</div>
-      <button class="secondary wide" data-action="close-modal">Close</button>
+      <button class="secondary wide" data-action="close-modal">${t("Close")}</button>
     `;
     app.append(dialog);
     dialog.querySelector('[data-action="close-modal"]').onclick = () => dialog.close();
@@ -763,6 +899,14 @@
           event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
     });
     dialog.addEventListener("close", () => dialog.remove(), {once: true});
+    clearTimeout(revealTimer);
+    app.querySelector(".auto-next")?.classList.remove("auto-next");
+    dialog.addEventListener("close", scheduleReveal, {once: true});
+    if (title === "Game Log" || title === "Rules Summary") {
+      const heading = dialog.querySelector("h2");
+      heading.setAttribute("tabindex", "-1");
+      heading.setAttribute("autofocus", "");
+    }
     dialog.showModal();
     return dialog;
   }
@@ -771,7 +915,7 @@
     const index = Number(button.dataset.chooseAvatar);
     const choices = [...new Set([...avatarChoices, setup.avatars[index]])].map(avatar =>
       `<button class="avatar-choice" aria-pressed="${avatar === setup.avatars[index]}">${avatar}</button>`).join("");
-    const dialog = showModal(`Player ${index+1} avatar`, `<div class="avatar-picker">${choices}</div>`);
+    const dialog = showModal(`${playerLabel(index)} ${prefs.chinese ? "頭像" : "avatar"}`, `<div class="avatar-picker">${choices}</div>`);
     dialog.querySelectorAll(".avatar-choice").forEach(choice => {
       choice.onclick = () => {
         setup.avatars[index] = choice.textContent;
@@ -786,7 +930,7 @@
       <label>${escapeText(player.name)}
         <input type="number" required min="0" max="99999" value="${player.totalScore}" />
       </label>`).join("");
-    const dialog = showModal("Edit total scores", `<form class="score-editor">${fields}<button class="primary">Save scores</button></form>`);
+    const dialog = showModal("Edit total scores", `<form class="score-editor">${fields}<button class="primary">${t("Save scores")}</button></form>`);
     dialog.querySelector("form").onsubmit = event => {
       event.preventDefault();
       Core.setScores(state, Array.from(dialog.querySelectorAll("input"), input => input.valueAsNumber));
@@ -893,7 +1037,7 @@
       render();
     }
     if (action === "reset-names") {
-      setup.names = Array.from({ length: 8 }, (_, index) => `Player ${index + 1}`);
+      setup.names = Array(8).fill(null);
       setup.avatars = avatarChoices.slice();
       render();
     }
@@ -907,7 +1051,7 @@
       const target = setup.target === "custom" ? setup.customTarget : setup.target;
       if (setup.target === "custom" && !app.querySelector('[data-action="custom-target"]').reportValidity()) return;
       if (!Core.isValidTarget(target)) return;
-      const names = setup.names.slice(0, setup.count);
+      const names = setup.names.slice(0, setup.count).map((name, index) => name?.trim() || playerLabel(index));
       state = Core.createGame(names, target, { teacherControls: setup.teacherControls, mode: setup.mode });
       applyAvatars(state, setup.avatars);
       render();
@@ -941,7 +1085,7 @@
       render();
     }
     if (action === "teacher-end-round") {
-      if (!confirm("End this round and bank all current scores?")) return;
+      if (!confirm(t("End this round and bank all current scores?"))) return;
       Core.teacherEndRound(state);
       render();
     }
@@ -952,7 +1096,7 @@
       showModal("Game Log", renderLogBody());
     }
     if (action === "new-game") {
-      if (confirm("Start a new game? Current progress will be cleared.")) {
+      if (confirm(t("Start a new game? Current progress will be cleared."))) {
         clearSavedState();
         state = null;
         view = "setup";
@@ -972,24 +1116,24 @@
     return html`
       <div class="rules-list">
         ${state?.mode === "vengeance" ? html`
-          <p>With Vengeance adds Special Numbers, negative Modifiers, and take-that Actions.</p>
-          <p>Actions and Modifiers can target any player who has not busted, including players who stayed.</p>
-          <p>The Zero prevents Stay and scores 0 unless you reach Lucky 7. Unlucky 7 clears your other cards. Lucky 13 lets you hold one extra 13.</p>
-          <p>Steal takes a face-up card from another player. Swap exchanges two cards. Discard removes one. You need seven different numbers for +15.</p>
-          <p>Just One More forces one card and a Stay. Flip Four draws up to four cards, then resolves queued Actions and Modifiers.</p>
+          <p>${t("With Vengeance adds Special Numbers, negative Modifiers, and take-that Actions.")}</p>
+          <p>${t("Actions and Modifiers can target any player who has not busted, including players who stayed.")}</p>
+          <p>${t("The Zero prevents Stay and scores 0 unless you reach Lucky 7. Unlucky 7 clears your other cards. Lucky 13 lets you hold one extra 13.")}</p>
+          <p>${t("Steal takes a face-up card from another player. Swap exchanges two cards. Discard removes one. You need seven different numbers for +15.")}</p>
+          <p>${t("Just One More forces one card and a Stay. Flip Four draws up to four cards, then resolves queued Actions and Modifiers.")}</p>
         ` : html`
-          <p>Hit draws one card. Stay banks your current round score.</p>
-          <p>Duplicate number means bust unless Second Chance removes that duplicate.</p>
-          <p>Freeze banks a target. Flip Three forces up to three cards. Seven unique number cards gives +15 and ends the round.</p>
+          <p>${t("Hit draws one card. Stay banks your current round score.")}</p>
+          <p>${t("Duplicate number means bust unless Second Chance removes that duplicate.")}</p>
+          <p>${t("Freeze banks a target. Flip Three forces up to three cards. Seven unique number cards gives +15 and ends the round.")}</p>
         `}
       </div>
     `;
   }
   function renderLogBody() {
     const entries = (state?.log || [])
-      .map((entry) => `<li><span>R${entry.round}</span> ${escapeText(entry.message)}</li>`)
+      .map((entry) => `<li><span>${prefs.chinese ? "輪次 " : "R"}${entry.round}</span> ${escapeText(displayText(entry.message))}</li>`)
       .join("");
-    return `<ol class="log-list">${entries || "<li>No events yet.</li>"}</ol>`;
+    return `<ol class="log-list">${entries || `<li>${t("No events yet.")}</li>`}</ol>`;
   }
 
   render();

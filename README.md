@@ -61,3 +61,13 @@ The browser game still runs directly from the static files. For tests use Node.j
 
 - Run `npm test` for the core rules and regressions.
 - For the browser tests run `npm ci`, `npx playwright install chromium`, then `npm run test:ui`. To use a local Chromium executable instead, set `CHROMIUM_PATH` to its path. The tests load the project files locally and block third-party requests.
+
+## v1.3 classroom options
+
+The top bar works both during setup and mid-game. The browser remembers the three settings separately from the game, so Undo never changes them. Defaults are English, standard layout and manual play.
+
+- **繁體中文 / English** changes the interface, card captions, help, summaries and game log without changing player names. The English strings in existing saves remain readable in either language.
+- **Projector / 投影** highlights the acting player and lists every player's public cards, round score and total in seat order. On screens at least 900 CSS pixels wide, controls and the table sit side by side. A star marks a special number. Use the fullscreen button when supported, or mirror the browser window to the classroom display.
+- **Quick / 快速** skips Ready and automatically advances reveals after 1.8 seconds for ordinary draws or 2.8 seconds for busts and other transitions. Use Continue now to advance sooner. Opening a dialog or hiding the tab pauses automatic reveals. The timer restarts on return. Choosing a target, picking a card, hitting, staying and starting another round still require a person.
+
+To use the downloaded build, extract the ZIP and open `index.html` beside `app.js`, `game-core.js`, `i18n.js`, `styles.css` and the `assets` folder. Local-file storage support depends on the browser.
