@@ -6,7 +6,7 @@ function card(type, value) {
 }
 
 function newState(deck, names = ["A", "B", "C"], options = {}) {
-  const state = Core.createGame(names, 200, { teacherControls: true, mode: options.mode });
+  const state = Core.createGame(names, 200, { teacherControls: true, rng: () => 0, mode: options.mode });
   state.deck = deck.slice();
   state.discard = [];
   state.log = [];
@@ -168,7 +168,7 @@ function testSecondChanceGiftTargeting() {
 }
 
 function testStartNextRoundFromSummary() {
-  const state = newState([]);
+  const state = newState([card("number", 1), card("number", 2), card("number", 3)]);
   Core.getPlayer(state, "p1").status = Core.PLAYER_STATUS.STAYED;
   Core.getPlayer(state, "p2").status = Core.PLAYER_STATUS.STAYED;
   Core.getPlayer(state, "p3").status = Core.PLAYER_STATUS.STAYED;

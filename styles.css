@@ -1993,3 +1993,11 @@ button:active::after {
     justify-self: end;
   }
 }
+
+.storage-notice {
+  background: #fff2c6;
+  color: #802b13;
+  padding: 10px;
+  font-weight: 900;
+  text-align: center;
+}

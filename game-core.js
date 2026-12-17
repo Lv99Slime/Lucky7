@@ -107,6 +107,11 @@
     };
   }
 
+  function isValidTarget(value) {
+    const target = Number(value);
+    return Number.isInteger(target) && target >= 30 && target <= 999;
+  }
+
   function createGame(names, targetScore, options) {
     const safeNames = names.slice(0, 8);
     const mode = normalizeMode(options && options.mode);
@@ -116,9 +121,9 @@
       phase: "home",
       players: safeNames.map(createPlayer),
       round: 0,
-      targetScore: Number(targetScore) || 200,
+      targetScore: isValidTarget(targetScore) ? Number(targetScore) : 200,
       teacherControls: Boolean(options && options.teacherControls),
-      deck: shuffle(createDeck(mode)),
+      deck: shuffle(createDeck(mode), options?.rng),
       discard: [],
       currentPlayerId: null,
       activePlayerIds: safeNames.map((_, index) => `p${index + 1}`),
@@ -127,7 +132,7 @@
       pendingAutoTarget: null,
       pendingTarget: null,
       pendingCardPick: null,
-      pendingForcedStay: null,
+      pendingStays: [],
       flipThree: null,
       actionQueue: [],
       undoState: null,
@@ -148,10 +153,61 @@
     state.mode = normalizeMode(state.mode);
     if (state.pendingAutoTarget === undefined) state.pendingAutoTarget = null;
     if (state.pendingCardPick === undefined) state.pendingCardPick = null;
-    if (state.pendingForcedStay === undefined) state.pendingForcedStay = null;
+    if (!Array.isArray(state.pendingStays)) {
+      state.pendingStays = state.pendingForcedStay ? [state.pendingForcedStay] : [];
+      delete state.pendingForcedStay;
+    }
     if (state.phase === "selectCard" && !state.pendingCardPick) state.phase = "turn";
     if (state.phase === "selectTarget" && !state.pendingTarget) state.phase = "turn";
     return state;
+  }
+
+  // Only restore phases the UI can resume. Internal transition states are never saved.
+  function restoreState(saved) {
+    if (!saved || ![1, 2].includes(saved.version) || !isValidTarget(saved.targetScore)) return null;
+    const { players, phase, pendingReveal } = saved;
+    const validCards = cards => Array.isArray(cards) && cards.every(card =>
+      card && typeof card.type === "string" && typeof card.id === "string");
+    if (!Array.isArray(players) || players.length < 3 || players.length > 8 ||
+        !players.every((p, i) => p?.id === `p${i + 1}` && typeof p.name === "string" &&
+          Number.isFinite(p.totalScore) && Number.isFinite(p.roundScore) &&
+          Object.values(PLAYER_STATUS).includes(p.status) &&
+          validCards(p.numberCards) && validCards(p.modifierCards))) return null;
+    const known = id => Boolean(getPlayer(saved, id));
+    if (!validCards(saved.deck) || !validCards(saved.discard) ||
+        !Array.isArray(saved.activePlayerIds) || !saved.activePlayerIds.every(known) ||
+        !Array.isArray(saved.log) || !Array.isArray(saved.actionQueue)) return null;
+    const next = phase === "reveal" ? pendingReveal?.nextPhase : phase;
+    if (phase === "reveal" && (!known(pendingReveal?.playerId) || !pendingReveal.card)) return null;
+    switch (next) {
+      case "pass":
+      case "turn":
+        if (!known(saved.currentPlayerId)) return null;
+        break;
+      case "selectTarget":
+        if (!known(saved.pendingTarget?.sourcePlayerId) || !legalTargets(saved).length) return null;
+        break;
+      case "selectCard":
+        if (!known(saved.pendingCardPick?.sourcePlayerId) || !legalCardTargets(saved).length) return null;
+        break;
+      case "gameOver":
+        if (!saved.winnerIds?.length || !saved.winnerIds.every(known)) return null;
+        break;
+      case "tiebreak":
+        if (!saved.tiebreakCandidates?.length || !saved.tiebreakCandidates.every(known)) return null;
+        break;
+      case "roundSummary": break;
+      case "autoTarget":
+      case "flipThreeContinue":
+      case "advanceTurn":
+      case "forceStay":
+        if (phase !== "reveal" || (next === "autoTarget" && !saved.pendingAutoTarget) ||
+            (next === "flipThreeContinue" && !saved.flipThree)) return null;
+        break;
+      default: return null;
+    }
+    if (saved.undoState) saved.undoState = restoreState(saved.undoState);
+    return ensureStateShape(saved);
   }
 
   function addLog(state, message) {
@@ -181,6 +237,7 @@
   function startRound(state, participantIds) {
     ensureStateShape(state);
     state.round += 1;
+    state.roundSettled = false;
     state.activePlayerIds = participantIds && participantIds.length ? participantIds.slice() : state.players.map((p) => p.id);
     state.players.forEach((player) => resetRoundFields(player, state.activePlayerIds.includes(player.id)));
     state.currentPlayerId = state.activePlayerIds[0] || null;
@@ -190,7 +247,7 @@
     state.pendingAutoTarget = null;
     state.pendingTarget = null;
     state.pendingCardPick = null;
-    state.pendingForcedStay = null;
+    state.pendingStays = [];
     state.flipThree = null;
     state.actionQueue = [];
     state.roundEndedBy = "";
@@ -287,7 +344,7 @@
     state.pendingReveal = null;
     if (nextPhase === "advanceTurn") { advanceTurn(state); return; }
     if (nextPhase === "flipThreeContinue") { continueFlipThree(state); return; }
-    if (nextPhase === "forceStay") { forcePendingStay(state); finishActionResolution(state); return; }
+    if (nextPhase === "forceStay") { finishActionResolution(state); return; }
     if (nextPhase === "autoTarget") {
       const pending = state.pendingAutoTarget;
       state.pendingAutoTarget = null;
@@ -297,16 +354,20 @@
     state.phase = nextPhase;
   }
 
+  function canStay(state, player) {
+    return player.status === PLAYER_STATUS.ACTIVE && !(isVengeance(state) && hasZero(player) && !player.flip7);
+  }
+
   function stay(state) {
     ensureStateShape(state);
     if (state.phase !== "turn") return;
-    saveUndo(state);
     const player = getPlayer(state, state.currentPlayerId);
     if (!player || player.status !== PLAYER_STATUS.ACTIVE) return;
-    if (isVengeance(state) && hasZero(player) && !player.flip7) {
+    if (!canStay(state, player)) {
       addLog(state, `${player.name} has The Zero and must keep hitting.`);
       return;
     }
+    saveUndo(state);
     player.status = PLAYER_STATUS.STAYED;
     player.roundScore = calculateRoundScore(player);
     player.roundNote = "Stayed";
@@ -348,7 +409,10 @@
     }
     player.numberCards.push(card);
     validateVengeanceNumbers(state, player, card.value);
-    if (player.status === PLAYER_STATUS.BUSTED) return;
+    if (player.status === PLAYER_STATUS.BUSTED) {
+      if (isRoundOver(state)) finalizeRound(state, "All players are out, stayed, frozen, or busted.");
+      return;
+    }
     player.roundScore = calculateRoundScore(player);
     addLog(state, `${player.name} keeps ${card.label}. Current round score: ${player.roundScore}.`);
     checkFlip7(state, player);
@@ -396,16 +460,16 @@
     player.roundNote = `Busted on ${value}`;
     player.hasSecondChance = false;
     addLog(state, `${player.name} busted on duplicate ${value}.`);
-    if (isRoundOver(state)) finalizeRound(state, "All players are out, stayed, frozen, or busted.");
   }
 
-  function checkFlip7(state, player) {
+  function checkFlip7(state, player, deferSettlement = false) {
     if (player.status === PLAYER_STATUS.BUSTED) return;
     if (uniqueNumberCount(player) >= 7) {
       player.flip7 = true;
       player.roundNote = "Lucky 7 bonus";
       player.roundScore = calculateRoundScore(player);
-      finalizeRound(state, `${player.name} reached seven different number cards.`);
+      state.roundEndedBy = `${player.name} reached seven different number cards.`;
+      if (!deferSettlement) finalizeRound(state, state.roundEndedBy);
     }
   }
 
@@ -442,7 +506,7 @@
       state.pendingCardPick = null;
       state.discard.push(card);
       addLog(state, `${labelForActionKind(kind, card)} was discarded because there were no cards to target.`);
-      finishActionResolution(state);
+      if (!state.holdAfterHit) finishActionResolution(state);
       return;
     }
     state.phase = "selectCard";
@@ -521,23 +585,26 @@
   function startJustOneMore(state, targetId) {
     const target = getPlayer(state, targetId);
     if (!canReceiveCard(state, target)) { finishActionResolution(state); return; }
-    state.pendingForcedStay = targetId;
+    state.pendingStays.push(targetId);
     const card = drawCard(state);
     addLog(state, `${target.name} accepts ${card.label} from Just One More.`);
+    // Reveal the forced draw before resolving any automatic target it creates.
+    state.holdAfterHit = true;
     resolveCard(state, target.id, card, { fromJustOneMore: true });
+    state.holdAfterHit = false;
     const nextPhase = ["selectTarget", "selectCard", "autoTarget", "roundSummary", "gameOver", "tiebreak"].includes(state.phase) ? state.phase : "forceStay";
     pauseForReveal(state, target.id, card, nextPhase);
   }
 
-  function forcePendingStay(state) {
-    if (!state.pendingForcedStay) return;
-    const target = getPlayer(state, state.pendingForcedStay);
-    state.pendingForcedStay = null;
-    if (!target || target.status === PLAYER_STATUS.BUSTED || target.status === PLAYER_STATUS.OUT) return;
-    target.status = PLAYER_STATUS.STAYED;
-    target.roundScore = calculateRoundScore(target);
-    target.roundNote = "Forced to stay";
-    addLog(state, `${target.name} must stay after Just One More.`);
+  function applyForcedStays(state) {
+    while (state.pendingStays.length) {
+      const target = getPlayer(state, state.pendingStays.pop());
+      if (!canReceiveCard(state, target)) continue;
+      target.status = PLAYER_STATUS.STAYED;
+      target.roundScore = calculateRoundScore(target);
+      target.roundNote = "Forced to stay";
+      addLog(state, `${target.name} must stay after Just One More.`);
+    }
   }
 
   function startFlipSequence(state, kind, targetId, total) { state.flipThree = { kind, targetId, remaining: total, total, drawn: 0, deferred: [] }; drawNextFlipThreeCard(state); }
@@ -595,8 +662,8 @@
   function finishActionResolution(state) {
     if (state.phase === "selectCard" || state.phase === "selectTarget" || state.phase === "autoTarget") state.phase = "resolving";
     if (state.phase === "roundSummary" || state.phase === "gameOver" || state.phase === "tiebreak") return;
-    if (state.pendingForcedStay) forcePendingStay(state);
-    if (isRoundOver(state)) { finalizeRound(state, "All players are out, stayed, frozen, or busted."); return; }
+    applyForcedStays(state);
+    if (isRoundOver(state)) { finalizeRound(state, state.roundEndedBy || "All players are out, stayed, frozen, or busted."); return; }
     if (state.actionQueue.length) { dispatchQueuedAction(state, state.actionQueue.shift()); return; }
     if (state.initialDeal) { state.initialDeal.index += 1; continueInitialDeal(state); return; }
     if (state.holdAfterHit) { state.phase = "turn"; return; }
@@ -696,7 +763,7 @@
   function refreshPlayerAfterCardChange(state, player) {
     if (!player || player.status === PLAYER_STATUS.BUSTED || player.status === PLAYER_STATUS.OUT) return;
     validateVengeanceNumbers(state, player);
-    if (player.status !== PLAYER_STATUS.BUSTED) { player.roundScore = calculateRoundScore(player); checkFlip7(state, player); }
+    if (player.status !== PLAYER_STATUS.BUSTED) { player.roundScore = calculateRoundScore(player); checkFlip7(state, player, true); }
   }
 
   function advanceTurn(state) {
@@ -741,7 +808,14 @@
   function isRoundOver(state) { if (state.phase === "roundSummary" || state.phase === "gameOver" || state.phase === "tiebreak") return true; if (participatingPlayers(state).some((player) => player.flip7)) return true; return activePlayers(state).length === 0; }
 
   function finalizeRound(state, reason) {
+    if (state.roundSettled || ["roundSummary", "gameOver", "tiebreak"].includes(state.phase)) return;
+    state.roundSettled = true;
     state.roundEndedBy = reason;
+    // A last-player bust or Lucky 7 can end the round before the flip queue drains.
+    for (const action of [...(state.flipThree?.deferred || []), ...state.actionQueue]) {
+      if (action.card) state.discard.push(action.card);
+    }
+    if (state.flipThree) state.flipThree.deferred = [];
     participatingPlayers(state).forEach((player) => {
       player.lastRoundScore = calculateRoundScore(player);
       player.roundScore = player.lastRoundScore;
@@ -754,7 +828,7 @@
     state.pendingTarget = null;
     state.pendingAutoTarget = null;
     state.pendingCardPick = null;
-    state.pendingForcedStay = null;
+    state.pendingStays = [];
     state.actionQueue = [];
     addLog(state, `Round ${state.round} ended. ${reason}`);
     const reached = state.players.filter((player) => player.totalScore >= state.targetScore);
@@ -770,7 +844,7 @@
 
   function startNextRound(state) { ensureStateShape(state); if (state.phase !== "roundSummary") return; saveUndo(state); startRound(state, state.players.map((player) => player.id)); }
   function startTiebreak(state) { ensureStateShape(state); if (state.phase !== "tiebreak") return; saveUndo(state); startRound(state, state.tiebreakCandidates.slice()); }
-  function teacherEndRound(state) { ensureStateShape(state); if (!state.teacherControls) return; saveUndo(state); finalizeRound(state, "Teacher ended the round."); }
+  function teacherEndRound(state) { ensureStateShape(state); if (!state.teacherControls || state.phase !== "turn") return; saveUndo(state); finalizeRound(state, "Teacher ended the round."); }
   function setPlayerScore(state, playerId, score) { ensureStateShape(state); if (!state.teacherControls) return; const player = getPlayer(state, playerId); if (!player) return; saveUndo(state); player.totalScore = Math.max(0, Number(score) || 0); addLog(state, `${player.name}'s total score was set to ${player.totalScore}.`); }
 
   function samePlayersNewGame(state) {
@@ -778,7 +852,7 @@
     return createGame(state.players.map((player) => player.name), state.targetScore, { teacherControls: state.teacherControls, mode: state.mode });
   }
 
-  const api = { STORAGE_KEY, MODES, PLAYER_STATUS, createDeck, shuffle, createGame, beginTurn, hit, continueAfterReveal, stay, chooseTarget, legalTargets, chooseCard, legalCardTargets, startNextRound, startTiebreak, undo, teacherEndRound, setPlayerScore, samePlayersNewGame, calculateRoundScore, cloneState, getPlayer, addLog, ensureStateShape };
+  const api = { restoreState, isValidTarget, uniqueNumberCount, canStay, STORAGE_KEY, MODES, PLAYER_STATUS, createDeck, shuffle, createGame, beginTurn, hit, continueAfterReveal, stay, chooseTarget, legalTargets, chooseCard, legalCardTargets, startNextRound, startTiebreak, undo, teacherEndRound, setPlayerScore, samePlayersNewGame, calculateRoundScore, cloneState, getPlayer, addLog, ensureStateShape };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.Lucky7Core = api;

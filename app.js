@@ -13,6 +13,7 @@
     "\u{2B50}",
     "\u{1F525}",
   ];
+  let storageNotice = "";
   let state = loadState();
   let setup = {
     count: 4,
@@ -28,20 +29,34 @@
 
   function saveState() {
     if (!state) return;
-    localStorage.setItem(Core.STORAGE_KEY, JSON.stringify(state));
+    try {
+      localStorage.setItem(Core.STORAGE_KEY, JSON.stringify(state));
+      storageNotice = "";
+    } catch {
+      storageNotice = "Game not saved. Keep this tab open to continue playing.";
+    }
   }
 
   function loadState() {
     try {
       const raw = localStorage.getItem(Core.STORAGE_KEY);
-      return raw ? Core.ensureStateShape(JSON.parse(raw)) : null;
-    } catch (error) {
+      if (!raw) return null;
+      const saved = Core.restoreState(JSON.parse(raw));
+      if (!saved) storageNotice = "Could not restore the previous game. Start a new one to replace it.";
+      return saved;
+    } catch {
+      storageNotice = "Saved game unavailable. You can still play in this tab.";
       return null;
     }
   }
 
   function clearSavedState() {
-    localStorage.removeItem(Core.STORAGE_KEY);
+    try {
+      localStorage.removeItem(Core.STORAGE_KEY);
+      storageNotice = "";
+    } catch {
+      storageNotice = "Previous save could not be cleared.";
+    }
   }
 
   function html(strings, ...values) {
@@ -63,7 +78,7 @@
       saveState();
     }
     const content = state ? renderGameView() : renderSetupView();
-    app.innerHTML = content;
+    app.innerHTML = (storageNotice ? `<p class="storage-notice" role="alert">${escapeText(storageNotice)}</p>` : "") + content;
     bindEvents();
   }
 
@@ -215,7 +230,7 @@
           <div class="choice-grid target-choice-grid">${targetOptions}</div>
           <label class="field ${setup.target === "custom" ? "" : "muted"}">
             <span>Custom target</span>
-            <input type="number" min="30" max="999" data-action="custom-target" value="${setup.customTarget}" ${setup.target === "custom" ? "" : "disabled"} />
+            <input type="number" required step="1" min="30" max="999" data-action="custom-target" value="${setup.customTarget}" ${setup.target === "custom" ? "" : "disabled"} />
           </label>
           <label class="toggle">
             <input type="checkbox" data-action="teacher-controls" ${setup.teacherControls ? "checked" : ""} />
@@ -879,6 +894,8 @@
     }
     if (action === "start-game") {
       const target = setup.target === "custom" ? setup.customTarget : setup.target;
+      if (setup.target === "custom" && !app.querySelector('[data-action="custom-target"]').reportValidity()) return;
+      if (!Core.isValidTarget(target)) return;
       const names = setup.names.slice(0, setup.count);
       state = Core.createGame(names, target, { teacherControls: setup.teacherControls, mode: setup.mode });
       applyAvatars(state, setup.avatars);
