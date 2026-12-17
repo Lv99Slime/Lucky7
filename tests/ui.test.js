@@ -357,3 +357,141 @@ test("Game over shows bilingual awards, reload keeps results and replay resets t
     ),
   );
 });
+
+// Play through a real round with known draws, keeping every card ID unique.
+async function drawScene(
+  t,
+  last,
+  { save = false, quick = false, reduced = false } = {},
+) {
+  const core = require("../game-core.js");
+  const { page, click } = await open(
+    t,
+    10,
+    quick ? 1280 : 390,
+    quick ? 720 : 844,
+  );
+  const game = core.createGame(["Ada", "Ben", "Chloe"], 200, {
+    teacherControls: true,
+    turnSeconds: 5,
+  });
+  const deck = core.createDeck();
+  game.deck = [3, 6, 8, 5, 9, 12, 4, 10, last]
+    .map(
+      (value) =>
+        deck.splice(
+          deck.findIndex((c) => c.type === "number" && c.value === value),
+          1,
+        )[0],
+    )
+    .concat(deck);
+  game.phase = "roundSummary";
+  game.round = 0;
+  game.discard = [];
+  core.startNextRound(game);
+  core.beginTurn(game);
+  for (const action of ["hit", "stay", "stay", "hit", "hit", "hit", "hit"]) {
+    core[action](game);
+    if (action === "hit") core.continueAfterReveal(game);
+    core.beginTurn(game);
+  }
+  game.players[0].hasSecondChance = save;
+  await page.evaluate(
+    ({ game, quick }) => {
+      localStorage.setItem(window.Lucky7Core.STORAGE_KEY, JSON.stringify(game));
+      localStorage.setItem(
+        "lucky7-classroom-preferences",
+        JSON.stringify({ quick, projector: quick }),
+      );
+    },
+    { game, quick },
+  );
+  if (!reduced) await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.reload();
+  await page.clock.install();
+  assert.equal(await page.locator('[data-run="6"]').count(), 1);
+  await click("hit");
+  return {
+    page,
+    click,
+    scene: page.locator(".draw-scene"),
+    player: () =>
+      page.evaluate(
+        () =>
+          JSON.parse(localStorage.getItem(window.Lucky7Core.STORAGE_KEY))
+            .players[0],
+      ),
+  };
+}
+
+test("Lucky 7 flips before the fan, adds 15 once and does not replay on reload", async (t) => {
+  const { page, scene, player } = await drawScene(t, 7);
+  assert.equal(await scene.getAttribute("data-scene"), "lucky");
+  assert.equal(await scene.locator(".scene-score").innerText(), "43");
+  assert.equal(
+    await scene.locator(".scene-label").evaluate((el) => el.style.opacity),
+    "0",
+  );
+  await page.clock.fastForward(2400);
+  assert.equal(await scene.locator(".scene-card").count(), 7);
+  assert.equal(await scene.locator(".scene-score").innerText(), "50");
+  await page.clock.fastForward(1000);
+  assert.equal(await scene.locator(".scene-score").innerText(), "65");
+  await page.clock.fastForward(500);
+  assert.equal(await scene.count(), 0);
+  await page.reload();
+  assert.equal(await scene.count(), 0);
+  assert.equal((await player()).roundScore, 65);
+  assert.equal((await player()).stats.sevens, 1);
+});
+test("Duplicate cards break and the stamp can be skipped without losing Undo", async (t) => {
+  const { page, click, scene, player } = await drawScene(t, 9);
+  assert.equal(await scene.getAttribute("data-scene"), "bust");
+  await page.clock.fastForward(1550);
+  assert.equal(await scene.locator(".hot").count(), 2);
+  await page.clock.fastForward(1000);
+  assert.equal(await scene.locator(".scene-score").innerText(), "0");
+  assert.equal(await scene.locator(".scene-label").innerText(), "BUST!");
+  await page.keyboard.press("Escape");
+  assert.equal(await scene.count(), 0);
+  assert.equal((await player()).roundScore, 0);
+  await click("undo");
+  assert.equal((await player()).roundScore, 43);
+  assert.equal(await scene.count(), 0);
+});
+test("Second Chance suppresses the bust scene and tapping skip preserves the save", async (t) => {
+  const { scene, player } = await drawScene(t, 9, { save: true });
+  assert.equal(await scene.getAttribute("data-scene"), "draw");
+  await scene.locator(".scene-skip").click();
+  assert.equal(await scene.count(), 0);
+  assert.equal((await player()).roundScore, 43);
+  assert.equal((await player()).stats.saves, 1);
+});
+test("Quick mode starts auto-continue after the accelerated flip, then gives a full turn", async (t) => {
+  const { page, scene } = await drawScene(t, 9, { save: true, quick: true });
+  assert.equal(await page.locator(".auto-next").count(), 0);
+  await page.clock.fastForward(800);
+  assert.equal(await scene.count(), 0);
+  assert.equal(await page.locator(".auto-next").count(), 1);
+  await page.clock.fastForward(1400);
+  assert.equal(await page.locator(".reveal-panel").count(), 1);
+  await page.clock.fastForward(500);
+  assert.match(await page.innerText("[data-clock]"), /5s/);
+});
+test("Reduced motion goes directly to a resolved reveal", async (t) => {
+  const { scene, player, page } = await drawScene(t, 9, { reduced: true });
+  assert.equal(await scene.count(), 0);
+  assert.equal(await page.locator(".bust-stamp").count(), 1);
+  assert.equal((await player()).roundScore, 0);
+});
+
+test("Changing motion preference mid-flip closes the scene and keeps the resolved draw", async (t) => {
+  const { page, scene, player, click } = await drawScene(t, 7);
+  assert.equal(await scene.count(), 1);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await scene.waitFor({ state: "detached" });
+  assert.equal((await player()).roundScore, 65);
+  await click("continue-reveal");
+  assert.equal(await page.getAttribute("#app", "data-phase"), "roundSummary");
+  assert.equal((await player()).stats.sevens, 1);
+});

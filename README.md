@@ -70,7 +70,7 @@ The top bar works both during setup and mid-game. The browser remembers the thre
 - **Projector / 投影** highlights the acting player and lists every player's public cards, round score and total in seat order. On screens at least 900 CSS pixels wide, controls and the table sit side by side. A star marks a special number. Use the fullscreen button when supported, or mirror the browser window to the classroom display.
 - **Quick / 快速** skips Ready and automatically advances reveals after 1.8 seconds for ordinary draws or 2.8 seconds for busts and other transitions. Use Continue now to advance sooner. Opening a dialog or hiding the tab pauses automatic reveals. The timer restarts on return. Choosing a target, picking a card, hitting, staying and starting another round still require a person.
 
-To use the downloaded build, extract the ZIP and open `index.html` beside `app.js`, `game-core.js`, `i18n.js`, `styles.css` and the `assets` folder. Local-file storage support depends on the browser.
+To use the downloaded build, extract the ZIP and open `index.html` with the included JavaScript, CSS and `assets` folder in place. Local-file storage support depends on the browser.
 
 ## v1.4 and v1.5 classroom features
 
@@ -78,3 +78,11 @@ To use the downloaded build, extract the ZIP and open `index.html` beside `app.j
 - Sound starts off. Use the speaker button to toggle sound and the setup slider to set volume. The browser synthesizes short cues locally using Web Audio. Keep `audio.js` next to `app.js` when distributing the game.
 - After the game, open **Stats & awards** for totals, cards drawn, busts, Lucky 7 bonuses and best round. Card counts include forced draws but exclude opening cards. The voluntary Hit award excludes forced draws. Streaks count consecutive participating rounds with positive scores. Teacher edits change totals only.
 - Awards never affect scores. Tied players share an award, zero counts earn nothing, and the streak award requires at least two rounds. Undo restores counters, rematches start fresh and older saves flag partial statistics. No probability hints appear during play.
+
+
+## v1.6.1 animation preview
+
+- Hit and forced draws flip a card from the deck. Four unique numbers light the progress track, five add gold edges and six highlight the last slot. Sound adds a soft heartbeat at six while the player decides.
+- A bust highlights the matching numbers, breaks the pair and rolls the round score down to zero. A duplicate removed by Second Chance leaves the score intact. Lucky 7 fans out the seven distinct numbers and shows the +15 bonus.
+- Tap the animation or press Escape to skip it. Quick mode speeds up the sequence. The decision clock and Quick auto-continue wait until the animation has ended. System Reduce Motion skips the animation and heartbeat.
+- `motion.js` and `motion.css` handle presentation. The engine resolves and saves each action before playback. Refreshing or switching tabs during a reveal keeps the resolved result. Include both files and `assets/cards/lucky-back.svg` in downloaded builds.

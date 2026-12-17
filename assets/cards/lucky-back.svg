@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 336" fill="none">
+  <defs>
+    <linearGradient id="foil" x1="0" y1="0" x2=".7" y2="1">
+      <stop stop-color="#ffea9c"/><stop offset=".32" stop-color="#cf8936"/>
+      <stop offset=".54" stop-color="#fff6c8"/><stop offset=".8" stop-color="#ecb455"/><stop offset="1" stop-color="#ffc76b"/>
+    </linearGradient>
+    <pattern id="weave" width="22" height="30" patternUnits="userSpaceOnUse">
+      <path d="M0 15 11 0 22 15 11 30Z" stroke="#67ad92" stroke-width=".65"/>
+      <path d="M11 11 13 15 11 19 9 15Z" fill="#78c9a6"/>
+    </pattern>
+    <path id="star" d="M0 -11Q1 -1 8 0Q1 1 0 11Q-1 1-8 0Q-1-1 0-11" fill="#fff4b7"/>
+    <g id="cap" stroke="#edc477" stroke-width="1.5">
+      <path d="M17 62Q62 60 62 17 M22 72Q73 64 72 22 M168 22Q167 64 218 72 M178 17Q178 60 223 62"/>
+      <path d="M55 90 120 25 185 90M69 86 120 35 171 86M79 77H161"/>
+      <path d="M30 30H49L30 49Z M210 30H191L210 49Z" fill="#f9d47e"/>
+      <use href="#star" x="120" y="57" stroke="none"/><use href="#star" x="46" y="93" stroke="none"/><use href="#star" x="194" y="93" stroke="none"/>
+    </g>
+    <path id="seven" d="M78 122H162V141L119 218H89L132 144H100V154H78Z"/>
+  </defs>
+  <rect x="2" y="2" width="236" height="332" rx="17" fill="#09332f" stroke="#25201a" stroke-width="4"/>
+  <rect x="8" y="8" width="224" height="320" rx="12" fill="#10584f" stroke="url(#foil)" stroke-width="5"/>
+  <rect x="17" y="17" width="206" height="302" rx="5" fill="url(#weave)" fill-opacity=".28" stroke="url(#foil)" stroke-width="2"/>
+  <use href="#cap"/><use href="#cap" transform="rotate(180 120 168)"/>
+  <path d="M19 168 120 64 221 168 120 272Z" fill="#0a3c38" stroke="url(#foil)" stroke-width="3"/>
+  <circle cx="120" cy="168" r="82" fill="#0d524a" stroke="url(#foil)" stroke-width="2"/>
+  <circle cx="120" cy="168" r="75" stroke="#d89a40" stroke-width="7" stroke-dasharray="1 5.545"/>
+  <circle cx="120" cy="168" r="67" fill="#073634" stroke="url(#foil)" stroke-width="2"/>
+  <use href="#seven" fill="#c57632" transform="translate(0 5)"/>
+  <use href="#seven" fill="url(#foil)" stroke="#ffedb3" stroke-width="1.6"/>
+  <use href="#star" x="156" y="179"/><use href="#star" x="87" y="174"/>
+</svg>
